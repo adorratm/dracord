@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { decodeRc, encodeRc, rcCanDirect, rcSend, sanitizeRcInput, RC_TOPIC, type RcRoomLike } from './remote-control-rtc';
 
