@@ -2,10 +2,14 @@ import { useEffect, useRef } from 'react';
 import type { ClientSettings } from '@dracord/types';
 import { useAuth } from '../auth';
 
+/** Sunucu kaydı 90 sn yaşar; yarısında tazelemek yeter */
+const ACTIVITY_REFRESH_MS = 45_000;
+
 /** Opt-in: masaüstü / Steam oyun sürecini tara ve PUT /users/me/activity */
 export function useDesktopGamePresence(prefs: ClientSettings | null) {
   const { client, user } = useAuth();
   const lastApp = useRef<string | null>(null);
+  const lastPutAt = useRef(0);
 
   useEffect(() => {
     // Varsayılan açık; yalnızca açıkça kapatıldıysa dur
@@ -44,10 +48,14 @@ export function useDesktopGamePresence(prefs: ClientSettings | null) {
           expiresInSec: 90,
         };
         if (lastApp.current === game.appId) {
+          // aynı oyun: 90 sn'lik kaydı yalnızca süresi dolmadan tazele (eskiden her 8 sn istek)
+          if (Date.now() - lastPutAt.current < ACTIVITY_REFRESH_MS) return;
+          lastPutAt.current = Date.now();
           await client.putUserActivity(payload).catch(() => undefined);
           return;
         }
         lastApp.current = game.appId;
+        lastPutAt.current = Date.now();
         await client.putUserActivity(payload).catch(() => undefined);
       } catch {
         /* ignore */

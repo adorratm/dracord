@@ -77,9 +77,14 @@ export function MusicPlayerBar({ guildId, textChannelId, variant = 'chat' }: Pro
       return;
     }
     void refresh();
-    const t = window.setInterval(() => void refresh(), 2500);
+    // Bot kanalda değilken yoklama yok (bot girince botInVoice değişir → yenilenir).
+    // Eskiden seste olan herkes 2,5 sn'de bir istek atıyordu (kişi başı saatte ~1.400).
+    if (!botInVoice) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') void refresh();
+    }, 5000);
     return () => window.clearInterval(t);
-  }, [voiceChannelId, refresh]);
+  }, [voiceChannelId, refresh, botInVoice]);
 
   useEffect(() => {
     setLocalBotVol(voice.getParticipantVolume(DRACORD_BOT_USER_ID));

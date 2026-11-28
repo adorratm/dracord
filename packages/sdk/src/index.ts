@@ -2434,6 +2434,22 @@ export class DracordClient {
   }
 
   /**
+   * Sunucu gidiş-dönüş süresi (ms), açık soket üzerinden ölçülür — ayrı HTTP isteği yok.
+   * Soket bağlı değilse veya yanıt gelmezse null.
+   */
+  pingServer(timeoutMs = 4000): Promise<number | null> {
+    const sock = this.socket;
+    if (!sock?.connected) return Promise.resolve(null);
+    const clock = typeof performance !== 'undefined' ? performance : Date;
+    const t0 = clock.now();
+    return new Promise((resolve) => {
+      sock.timeout(timeoutMs).emit(SocketEvents.CLIENT_PING, {}, (err: unknown) => {
+        resolve(err ? null : Math.max(1, Math.round(clock.now() - t0)));
+      });
+    });
+  }
+
+  /**
    * Bağlı görünen ama aslında ölü (uyku / ağ değişimi sonrası yarı açık) bağlantıyı yakala:
    * 4 sn içinde yanıt gelmezse taşımayı kapat → socket.io hemen yeniden bağlanır.
    */

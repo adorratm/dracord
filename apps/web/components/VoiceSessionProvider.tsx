@@ -1,5 +1,6 @@
 'use client';
 
+import { measureServerLatency, pageVisible, SERVER_LATENCY_INTERVAL_MS } from '@dracord/ui/server-latency';
 import type { VoiceParticipant } from '@dracord/ui';
 import { isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume } from '@dracord/ui/screen-share';
 import {
@@ -1928,37 +1929,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
     let cancelled = false;
     let ema: number | null = null;
-    const base = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(
-      /\/$/,
-      '',
-    );
+    const base = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
     const tick = async () => {
-      if (cancelled || !base) return;
-      // Warm-up: ilk istek TCP/TLS handshake şişirir — 2 ölçümün minimumu
-      const once = async () => {
-        const t0 = performance.now();
-        await fetch(`${base}/health`, {
-          method: 'GET',
-          cache: 'no-store',
-          keepalive: true,
-        });
-        return performance.now() - t0;
-      };
-      try {
-        const a = await once();
-        const b = await once();
-        if (cancelled) return;
-        const ms = Math.max(1, Math.round(Math.min(a, b)));
-        if (ema == null) ema = ms;
-        else if (ms < ema) ema = ema * 0.4 + ms * 0.6;
-        else ema = ema * 0.85 + ms * 0.15;
-        setServerLatencyMs(Math.max(1, Math.round(ema)));
-      } catch {
-        if (!cancelled) setServerLatencyMs(null);
+      if (cancelled || !pageVisible()) return;
+      const ms = await measureServerLatency(client, base);
+      if (cancelled) return;
+      if (ms == null) {
+        setServerLatencyMs(null);
+        return;
       }
+      if (ema == null) ema = ms;
+      else if (ms < ema) ema = ema * 0.4 + ms * 0.6;
+      else ema = ema * 0.85 + ms * 0.15;
+      setServerLatencyMs(Math.max(1, Math.round(ema)));
     };
     void tick();
-    const id = window.setInterval(() => void tick(), 4000);
+    const id = window.setInterval(() => void tick(), SERVER_LATENCY_INTERVAL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(id);

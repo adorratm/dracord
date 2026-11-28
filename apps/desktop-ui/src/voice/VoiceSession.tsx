@@ -1,3 +1,4 @@
+import { measureServerLatency, pageVisible, SERVER_LATENCY_INTERVAL_MS } from '@dracord/ui/server-latency';
 import {
   createContext,
   useCallback,
@@ -2049,31 +2050,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     let ema: number | null = null;
     const base = API_URL.replace(/\/$/, '');
     const tick = async () => {
-      if (cancelled || !base) return;
-      const once = async () => {
-        const t0 = performance.now();
-        await fetch(`${base}/health`, {
-          method: 'GET',
-          cache: 'no-store',
-          keepalive: true,
-        });
-        return performance.now() - t0;
-      };
-      try {
-        const a = await once();
-        const b = await once();
-        if (cancelled) return;
-        const ms = Math.max(1, Math.round(Math.min(a, b)));
-        if (ema == null) ema = ms;
-        else if (ms < ema) ema = ema * 0.4 + ms * 0.6;
-        else ema = ema * 0.85 + ms * 0.15;
-        setServerLatencyMs(Math.max(1, Math.round(ema)));
-      } catch {
-        if (!cancelled) setServerLatencyMs(null);
+      if (cancelled || !pageVisible()) return;
+      const ms = await measureServerLatency(client, base);
+      if (cancelled) return;
+      if (ms == null) {
+        setServerLatencyMs(null);
+        return;
       }
+      if (ema == null) ema = ms;
+      else if (ms < ema) ema = ema * 0.4 + ms * 0.6;
+      else ema = ema * 0.85 + ms * 0.15;
+      setServerLatencyMs(Math.max(1, Math.round(ema)));
     };
     void tick();
-    const id = window.setInterval(() => void tick(), 4000);
+    const id = window.setInterval(() => void tick(), SERVER_LATENCY_INTERVAL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(id);

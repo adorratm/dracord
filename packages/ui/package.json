@@ -26,6 +26,11 @@
       "types": "./src/lib/screen-share.ts",
       "import": "./src/lib/screen-share.ts",
       "default": "./src/lib/screen-share.ts"
+    },
+    "./server-latency": {
+      "types": "./src/lib/server-latency.ts",
+      "import": "./src/lib/server-latency.ts",
+      "default": "./src/lib/server-latency.ts"
     }
   },
   "scripts": {
