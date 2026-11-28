@@ -52,3 +52,26 @@ Manuel:
 - İstemci `expectedVersion` gönderir → eşzamanlı patch’te 409 + otomatik reconcile (oyun devam eder)
 - Keşfet “Aktiviteler” sekmesi mağaza değil; sunucu listesi gerçek API
 - Gateway metrikleri: `GET /health/gateway`
+
+## Hangi push sunucuya deploy edilir
+
+`Deploy production` önce **Detect server changes** işini çalıştırır (`scripts/ci/server-paths.sh`).
+Yalnızca `apps/desktop`, `apps/desktop-ui`, `apps/mobile`, `docs/` veya kök `*.md` değiştiyse
+sunucuda imaj çekilmez ve nginx yeniden yüklenmez; masaüstü sürümü / OTA yine çıkar.
+`package.json` dosyaları ve listede olmayan her yol sunucu değişikliği sayılır.
+
+## Sunucu teşhisi (salt okunur)
+
+Ping sıçraması, ses kopması veya yavaş müzik botu için sunucuda:
+
+```bash
+cd /opt/dracord && git fetch -q origin main && git show origin/main:docker/diagnose.sh | bash 2>&1 | tee /tmp/dracord-diag.txt
+```
+
+Hiçbir şeyi değiştirmez; IP'leri maskeler, gizli bilgi yazdırmaz. Bakılacaklar:
+
+- `vmstat` `st` sütunu > 0 → sanal makine CPU'su başkalarınca kullanılıyor
+- UDP `RcvbufErrors` artıyor → sunucuda paket kaybı
+- LiveKit `could not validate external IP` → `node_ip` yok (deploy artık otomatik yazar)
+- `docker-api-run-*` konteyneri → şema senkronundan sızıntı (deploy artık temizler)
+- müzik botu `resolved in Nms` / `First audio frame captured (+Nms)` → şarkı başlama süreleri
