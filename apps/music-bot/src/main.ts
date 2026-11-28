@@ -67,20 +67,39 @@ async function main() {
   }
   const player = new MusicPlayer();
 
+  /**
+   * Aynı ses kanalındaki bağlan/çal/atla/durdur işleri sırayla; farklı kanallar ve
+   * duraklat/ses gibi anlık işler birbirini beklemez (eskiden tüm bot tek kuyruktaydı:
+   * bir şarkının YouTube çözümü sürerken diğer sunucular ve "duraklat" bekliyordu).
+   */
+  const chains = new Map<string, Promise<unknown>>();
+  const serial = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = chains.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    chains.set(key, next);
+    void next
+      .catch(() => undefined)
+      .finally(() => {
+        if (chains.get(key) === next) chains.delete(key);
+      });
+    return next;
+  };
+
   const worker = new Worker<MusicJobPayload>(
     QUEUE,
     async (job: Job<MusicJobPayload>) => {
       const p = job.data;
       console.log(`job ${job.name}`, p);
+      const key = `${p.guildId}:${p.voiceChannelId}`;
       switch (p.type) {
         case 'ensure_session':
-          await player.ensureSession(p.guildId, p.voiceChannelId, p.textChannelId);
+          await serial(key, () => player.ensureSession(p.guildId, p.voiceChannelId, p.textChannelId));
           break;
         case 'play_next':
-          await player.playCurrent(p.guildId, p.voiceChannelId, p.textChannelId);
+          await serial(key, () => player.playCurrent(p.guildId, p.voiceChannelId, p.textChannelId));
           break;
         case 'skip':
-          await player.skip(p.guildId, p.voiceChannelId, p.textChannelId);
+          await serial(key, () => player.skip(p.guildId, p.voiceChannelId, p.textChannelId));
           break;
         case 'pause':
           player.setPaused(p.guildId, p.voiceChannelId, true);
@@ -89,7 +108,7 @@ async function main() {
           player.setPaused(p.guildId, p.voiceChannelId, false);
           break;
         case 'stop':
-          await player.stopSession(p.guildId, p.voiceChannelId);
+          await serial(key, () => player.stopSession(p.guildId, p.voiceChannelId));
           break;
         case 'set_volume':
           if (typeof p.volume === 'number') {
@@ -102,8 +121,8 @@ async function main() {
     },
     {
       connection: { url: REDIS_URL },
-      // Aynı kanalda ensure/play yarışını ve çift LiveKit join'i engelle
-      concurrency: 1,
+      // aynı kanal `serial` ile sıralı; farklı kanallar ve anlık işler paralel
+      concurrency: 8,
     },
   );
 

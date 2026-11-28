@@ -7,7 +7,8 @@
     "start:prod": "node dist/main.js",
     "build": "tsc -p tsconfig.json",
     "dev": "tsx watch src/main.ts",
-    "lint": "echo ok"
+    "lint": "echo ok",
+    "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
     "@dracord/types": "workspace:*",

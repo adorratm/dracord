@@ -158,7 +158,7 @@ services:
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-APIdracorddevkey}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret_dracord_livekit_dev_key_change_me}
       MUSIC_BOT_INTERNAL_SECRET: ${MUSIC_BOT_INTERNAL_SECRET:?set MUSIC_BOT_INTERNAL_SECRET}
-      MUSIC_AUDIO_BITRATE_KBPS: ${MUSIC_AUDIO_BITRATE_KBPS:-320}
+      MUSIC_AUDIO_BITRATE_KBPS: ${MUSIC_AUDIO_BITRATE_KBPS:-128}
       YTDLP_PATH: yt-dlp
       FFMPEG_PATH: ffmpeg
       # Cookie varken tv/web_embedded oturumu kullanır; android_* cookie’yi yok sayabilir

@@ -279,10 +279,11 @@ PY
   elif ! grep -q $'\t' "$COOKIES_HOST" 2>/dev/null; then
     echo "==> UYARI: $COOKIES_HOST boş/stub" >&2
   fi
-  echo "==> Recreating music-bot"
+  echo "==> Updating music-bot (recreated only if its image or config changed)"
   if [[ "${DRACORD_USE_REGISTRY:-0}" == "1" ]] || [[ -n "${DRACORD_IMAGE_TAG:-}" ]]; then
-    # Don't compile on VPS during registry deploys
-    "${COMPOSE[@]}" up -d --no-build --force-recreate --no-deps music-bot || true
+    # Don't compile on VPS during registry deploys. No --force-recreate: every deploy
+    # used to restart the bot and cut the music in every voice channel.
+    "${COMPOSE[@]}" up -d --no-build --no-deps music-bot || true
   else
     nice -n 15 "${COMPOSE[@]}" up -d --build --force-recreate --no-deps music-bot || true
   fi

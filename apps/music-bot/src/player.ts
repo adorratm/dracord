@@ -9,20 +9,25 @@ import {
 import { AudioEncoding } from '@livekit/rtc-ffi-bindings';
 import type { MusicQueueState, MusicTrack } from '@dracord/types';
 import * as api from './api';
-import { cookiesStatus, fetchMeta, logProcessLines, openPcmStream } from './ytdlp';
+import { cookiesStatus, fetchMeta, invalidateResolved, logProcessLines, openPcmStream, type YtMeta } from './ytdlp';
 
 const SAMPLE_RATE = 48000;
 const CHANNELS = 1;
 /** 20ms frames */
 const SAMPLES_PER_FRAME = 960;
-/** LiveKit AudioSource queue (ms) — sürekli PCM için geniş tut */
-const SOURCE_QUEUE_MS = 2000;
+/**
+ * LiveKit AudioSource kuyruğu (ms). ffmpeg gerçek zamandan hızlı üretir; kuyruk hep dolu
+ * kalır, yani bu değer duraklat/ses/atla gecikmesidir. 2 sn çok uzundu; 500 ms takılmaya
+ * karşı yeterli tampon.
+ */
+const SOURCE_QUEUE_MS = 500;
 
 const BITRATE_PRESETS = [320, 192, 160, 128, 64, 32] as const;
 
 function musicPublishBitrateBps(): bigint {
-  const raw = Number(process.env.MUSIC_AUDIO_BITRATE_KBPS ?? 320);
-  const kbps = BITRATE_PRESETS.includes(raw as (typeof BITRATE_PRESETS)[number]) ? raw : 320;
+  // mono Opus'ta 128 kbps duyulur kaliteyi tavana taşır; 320 her dinleyicinin hattını boşa yer
+  const raw = Number(process.env.MUSIC_AUDIO_BITRATE_KBPS ?? 128);
+  const kbps = BITRATE_PRESETS.includes(raw as (typeof BITRATE_PRESETS)[number]) ? raw : 128;
   return BigInt(kbps * 1000);
 }
 
@@ -37,6 +42,8 @@ type Session = {
   paused: boolean;
   stopPlayback: (() => void) | null;
   playing: boolean;
+  /** her playTrack çağrısında artar; çözüm sürerken gelen yeni istek eskisini geçersiz kılar */
+  generation: number;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
 };
 
@@ -146,6 +153,7 @@ export class MusicPlayer {
       paused: false,
       stopPlayback: null,
       playing: false,
+      generation: 0,
       heartbeatTimer: setInterval(() => {
         void api.presenceHeartbeat(guildId, voiceChannelId).catch(() => undefined);
       }, 30_000),
@@ -202,6 +210,9 @@ export class MusicPlayer {
       await this.stopSession(guildId, voiceChannelId);
       return;
     }
+    // YouTube çözümü LiveKit bağlantısıyla aynı anda başlasın (eskiden sırayla)
+    const metaPromise = fetchMeta(state.nowPlaying.source);
+    metaPromise.catch(() => undefined);
     const session = await this.ensureSession(
       guildId,
       voiceChannelId,
@@ -209,10 +220,16 @@ export class MusicPlayer {
     );
     session.volume = state.volume;
     session.paused = state.paused;
-    await this.playTrack(session, state.nowPlaying, state);
+    await this.playTrack(session, state.nowPlaying, state, metaPromise);
   }
 
-  private async playTrack(session: Session, track: MusicTrack, state: MusicQueueState) {
+  private async playTrack(
+    session: Session,
+    track: MusicTrack,
+    state: MusicQueueState,
+    metaPromise?: Promise<YtMeta>,
+    retried = false,
+  ) {
     session.stopPlayback?.();
     try {
       session.source.clearQueue();
@@ -220,10 +237,12 @@ export class MusicPlayer {
       /* ignore */
     }
     session.playing = true;
+    const generation = ++session.generation;
 
     let source = track.source;
     try {
-      const meta = await fetchMeta(source);
+      const meta = await (metaPromise ?? fetchMeta(source, { fresh: retried }));
+      if (generation !== session.generation) return; // bu arada başka parça istendi
       if (meta.webpage_url) source = meta.webpage_url;
       console.log(`Playing: ${meta.title || track.title}`);
       await api
@@ -238,6 +257,7 @@ export class MusicPlayer {
         })
         .catch((e) => console.warn('track meta update failed', e));
     } catch (e) {
+      if (generation !== session.generation) return;
       console.error('resolve failed', e);
       let msg = (e as Error).message.slice(0, 220);
       if (/relay kapali|relay basarisiz|relay fail|fetch failed/i.test(msg)) {
@@ -265,7 +285,8 @@ export class MusicPlayer {
       return;
     }
 
-    const { ffmpeg, ytdlp } = openPcmStream(source);
+    const { ffmpeg, ytdlp, cached } = openPcmStream(track.source, source);
+    const startedAt = Date.now();
     if (ytdlp) logProcessLines(ytdlp, 'yt-dlp');
     logProcessLines(ffmpeg, 'ffmpeg');
 
@@ -318,7 +339,7 @@ export class MusicPlayer {
             await session.source.captureFrame(frame);
             framesSent += 1;
             if (framesSent === 1) {
-              console.log('First audio frame captured');
+              console.log(`First audio frame captured (+${Date.now() - startedAt}ms${cached ? ', cached info' : ''})`);
             }
           }
         }
@@ -330,6 +351,13 @@ export class MusicPlayer {
         session.playing = false;
         session.stopPlayback = null;
         console.log(`Playback ended (frames=${framesSent}, natural=${naturalEnd})`);
+        // Önbellekteki format URL'si geçersizse (403 / süre doldu) bir kez taze çözümle dene
+        if (naturalEnd && framesSent === 0 && cached && !retried && generation === session.generation) {
+          console.warn('cached stream produced no audio — re-resolving once');
+          invalidateResolved(track.source);
+          await this.playTrack(session, track, state, undefined, true);
+          return;
+        }
         if (naturalEnd) {
           await api.trackEnded({
             guildId: session.guildId,
@@ -341,5 +369,11 @@ export class MusicPlayer {
     };
 
     void pump();
+
+    // Sıradaki parçayı şimdiden çöz: bu bitince geçiş beklemesiz olur
+    const next = state.queue?.[0];
+    if (next?.source) {
+      fetchMeta(next.source).catch((e) => console.warn('prefetch failed', (e as Error).message?.slice(0, 120)));
+    }
   }
 }

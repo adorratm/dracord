@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -24,12 +25,87 @@ export type CookiesInfo = {
   hasLoginHints: boolean;
 };
 
-/** Başarılı çıkan player_client */
+/** Başarılı çıkan player_client ('' = yt-dlp varsayılan client'ları) */
 let workingExtractorArgs: string | null = null;
 let workingImpersonate = false;
 let workingSkipCookies = false;
-/** Relay’den gelen stream; openPcmStream ffmpeg ile doğrudan açar */
-let workingStreamUrl: string | null = null;
+
+/**
+ * Çözülmüş parça önbelleği: meta + yt-dlp info JSON (veya relay stream URL).
+ * Çalma sırasında yt-dlp `--load-info-json` ile aynı bilgiyi kullanır → ikinci kez
+ * YouTube çıkarımı (JS challenge, PO token, client denemeleri) yapılmaz.
+ * YouTube format URL'leri ~6 saat geçerli; 3 saatte tazele.
+ */
+export type Resolved = {
+  meta: YtMeta;
+  at: number;
+  infoPath?: string;
+  streamUrl?: string;
+  opts?: RunOpts;
+};
+const INFO_TTL_MS = 3 * 60 * 60 * 1000;
+const RESOLVED_MAX = 40;
+const resolved = new Map<string, Resolved>();
+const inflight = new Map<string, Promise<YtMeta>>();
+
+function infoDir(): string {
+  const dir = join(tmpdir(), 'dracord', 'info');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function dropResolved(key: string, keepPath?: string) {
+  const r = resolved.get(key);
+  if (r?.infoPath && r.infoPath !== keepPath) {
+    try {
+      unlinkSync(r.infoPath);
+    } catch {
+      /* ignore */
+    }
+  }
+  resolved.delete(key);
+}
+
+export function rememberResolved(key: string, r: Resolved) {
+  // aynı kaynak = aynı dosya adı: yeni yazılan info JSON'u silme
+  dropResolved(key, r.infoPath);
+  resolved.set(key, r);
+  while (resolved.size > RESOLVED_MAX) {
+    const oldest = resolved.keys().next().value as string;
+    dropResolved(oldest);
+  }
+}
+
+export function freshResolved(key: string): Resolved | null {
+  const r = resolved.get(key);
+  if (!r) return null;
+  if (Date.now() - r.at > INFO_TTL_MS || (r.infoPath && !existsSync(r.infoPath))) {
+    dropResolved(key);
+    return null;
+  }
+  return r;
+}
+
+/** Önbellekteki çözümü at (ör. süresi dolmuş format URL'si 403 verdi) */
+export function invalidateResolved(rawSource: string) {
+  dropResolved(normalizeYoutubeSource(rawSource));
+}
+
+/**
+ * YTDLP_EXTRACTOR_ARGS: boşlukla ayrılmış bir veya daha fazla --extractor-args değeri.
+ * player_client içeren = zorlanan client; diğerleri (ör. bgutil PO token sağlayıcısı)
+ * HER denemeye eklenir — eskiden yalnızca ilk denemede kullanılıyordu.
+ */
+export function splitExtractorEnv(raw: string | undefined): { forced: string | null; extra: string[] } {
+  const parts = (raw ?? '').trim().split(/\s+/).filter(Boolean);
+  let forced: string | null = null;
+  const extra: string[] = [];
+  for (const p of parts) {
+    if (/player_client=/.test(p)) forced ??= p;
+    else extra.push(p);
+  }
+  return { forced, extra };
+}
 let cookiesResolved: CookiesInfo | null = null;
 /** Yönetim panelinden gelen ayar (varsa .env'yi ezer) */
 let runtime: RuntimeConfig = { proxy: null, cookies: null, updatedAt: null };
@@ -261,7 +337,7 @@ export function summarizeYtdlpError(err: string): string {
   return (useful || err).slice(0, 180);
 }
 
-type RunOpts = {
+export type RunOpts = {
   extractorArgs: string;
   impersonate?: boolean;
   /** web/mweb için JS challenge */
@@ -316,13 +392,17 @@ function buildCommonArgs(opts: RunOpts): string[] {
   if (opts.extractorArgs) {
     args.push('--extractor-args', opts.extractorArgs);
   }
+  for (const extra of splitExtractorEnv(process.env.YTDLP_EXTRACTOR_ARGS).extra) {
+    args.push('--extractor-args', extra);
+  }
 
   return args;
 }
 
-function clientStrategies(): RunOpts[] {
+export function clientStrategies(): RunOpts[] {
   const hasCookies = Boolean(ensureCookiesFile() && cookiesStatus().loaded);
-  const forcedRaw = process.env.YTDLP_EXTRACTOR_ARGS?.trim();
+  const env = splitExtractorEnv(process.env.YTDLP_EXTRACTOR_ARGS);
+  const forcedRaw = env.forced;
   // android_* cookie’yi yok sayıp bot duvarına düşer — cookie varken zorlamayı atla
   const forcedAndroid = forcedRaw ? /player_client=android/.test(forcedRaw) : false;
   const forced =
@@ -338,19 +418,21 @@ function clientStrategies(): RunOpts[] {
     ? [...COOKIE_CLIENTS, ...ANON_CLIENTS]
     : [...ANON_CLIENTS, ...COOKIE_CLIENTS];
 
+  // Ek argüman (PO token) varken önce yt-dlp'nin varsayılan client'ları ('') — eski davranış
   const clients = [
     ...(forced ? [forced] : []),
+    ...(env.extra.length ? [''] : []),
     ...preferred,
-    ...(workingExtractorArgs ? [workingExtractorArgs] : []),
+    ...(workingExtractorArgs !== null ? [workingExtractorArgs] : []),
   ];
   const seen = new Set<string>();
   const unique = clients.filter((c) => {
-    if (!c || seen.has(c)) return false;
+    if (seen.has(c)) return false;
     seen.add(c);
     return true;
   });
 
-  if (workingExtractorArgs && unique.includes(workingExtractorArgs)) {
+  if (workingExtractorArgs !== null && unique.includes(workingExtractorArgs)) {
     unique.splice(unique.indexOf(workingExtractorArgs), 1);
     unique.unshift(workingExtractorArgs);
   }
@@ -455,8 +537,6 @@ async function fetchMetaViaRelay(source: string): Promise<YtMeta> {
   }
   if (!streamUrl) throw new Error('relay stream_path/stream_url yok — ev relay guncelle');
 
-  workingStreamUrl = streamUrl;
-  workingExtractorArgs = null;
   return {
     title: String(body.title || 'Unknown'),
     webpage_url: typeof body.webpage_url === 'string' ? body.webpage_url : source,
@@ -470,9 +550,27 @@ function looksLikeYoutube(source: string): boolean {
   return /youtube\.com|youtu\.be|youtubei/i.test(source) || /^[a-zA-Z0-9_-]{11}$/.test(source.trim());
 }
 
-/** Metadata — proxy varsa önce yerel+proxy; relay yalnızca proxy yokken */
-export async function fetchMeta(rawSource: string): Promise<YtMeta> {
+/**
+ * Metadata — proxy varsa önce yerel+proxy; relay yalnızca proxy yokken.
+ * Aynı kaynak için önbellek (3 sa) ve eşzamanlı istek paylaşımı: sıradaki şarkı önceden
+ * çözülünce çalmaya geçiş anlık olur.
+ */
+export function fetchMeta(rawSource: string, opts: { fresh?: boolean } = {}): Promise<YtMeta> {
   const source = normalizeYoutubeSource(rawSource);
+  if (!opts.fresh) {
+    const hit = freshResolved(source);
+    if (hit) return Promise.resolve(hit.meta);
+    const running = inflight.get(source);
+    if (running) return running;
+  }
+  const p = fetchMetaUncached(source).finally(() => {
+    if (inflight.get(source) === p) inflight.delete(source);
+  });
+  inflight.set(source, p);
+  return p;
+}
+
+async function fetchMetaUncached(source: string): Promise<YtMeta> {
   await applyRuntimeConfig();
   try {
     const meta = await fetchMetaInner(source);
@@ -486,7 +584,6 @@ export async function fetchMeta(rawSource: string): Promise<YtMeta> {
 
 async function fetchMetaInner(source: string): Promise<YtMeta> {
   ensureCookiesFile();
-  workingStreamUrl = null;
   const proxy = resolveProxy();
   const relay = relayBase();
 
@@ -495,6 +592,7 @@ async function fetchMetaInner(source: string): Promise<YtMeta> {
     try {
       const meta = await fetchMetaViaRelay(source);
       console.log(`[yt-dlp] resolved via relay audio-proxy (${relay})`);
+      rememberResolved(source, { meta, at: Date.now(), streamUrl: meta.stream_url });
       return meta;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -514,7 +612,9 @@ async function fetchMetaInner(source: string): Promise<YtMeta> {
   const strategies = clientStrategies();
 
   for (const opts of strategies) {
-    const args = ['-j', ...buildCommonArgs(opts), source];
+    // -f: info JSON'da seçilecek ses formatı da hazır olsun (--load-info-json için)
+    const args = ['-j', '-f', 'bestaudio/best', ...buildCommonArgs(opts), source];
+    const started = Date.now();
     const { code, out, err } = await runYtdlp(args);
     if (code === 0 && out.trim()) {
       try {
@@ -523,7 +623,16 @@ async function fetchMetaInner(source: string): Promise<YtMeta> {
         workingExtractorArgs = opts.extractorArgs;
         workingImpersonate = Boolean(opts.impersonate);
         workingSkipCookies = Boolean(opts.skipCookies);
-        workingStreamUrl = null;
+        const infoPath = join(infoDir(), `${createHash('sha1').update(source).digest('hex')}.json`);
+        try {
+          writeFileSync(infoPath, line, { mode: 0o600 });
+          rememberResolved(source, { meta: j, at: Date.now(), infoPath, opts });
+        } catch (e) {
+          console.warn('[yt-dlp] info cache write failed', e);
+        }
+        console.log(
+          `[yt-dlp] resolved in ${Date.now() - started}ms (${opts.extractorArgs || 'default'}${opts.impersonate ? '+impersonate' : ''})`,
+        );
         return j;
       } catch (e) {
         lastErr = e instanceof Error ? e.message : String(e);
@@ -558,86 +667,79 @@ async function fetchMetaInner(source: string): Promise<YtMeta> {
   throw new Error(lastErr);
 }
 
-export function openPcmStream(rawSource: string): {
+/** PCM çıkışı: 48 kHz mono s16le. Hızlı başlangıç için kısa analiz. */
+function ffmpegPcmArgs(input: string[]): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-analyzeduration',
+    '1000000',
+    '-probesize',
+    '512k',
+    ...input,
+    '-f',
+    's16le',
+    '-acodec',
+    'pcm_s16le',
+    '-ac',
+    '1',
+    '-ar',
+    '48000',
+    'pipe:1',
+  ];
+}
+
+/**
+ * @param rawSource önbellek anahtarı (kuyruğa eklenen bağlantı / arama)
+ * @param fallbackSource önbellek yoksa yt-dlp'ye verilecek adres (ör. webpage_url)
+ */
+export function openPcmStream(rawSource: string, fallbackSource?: string): {
   ffmpeg: ReturnType<typeof spawn>;
   ytdlp: ReturnType<typeof spawn> | null;
+  /** önbellekteki çözüm kullanıldı (başarısızsa bir kez taze çözümle tekrar denenir) */
+  cached: boolean;
 } {
   const source = normalizeYoutubeSource(rawSource);
   ensureCookiesFile();
   const ignorePipeErr = () => undefined;
+  const hit = freshResolved(source);
 
-  // Relay CDN URL — yt-dlp’siz doğrudan ffmpeg
-  if (workingStreamUrl) {
+  // Relay stream URL — yt-dlp’siz doğrudan ffmpeg
+  if (hit?.streamUrl) {
     const ffmpeg = spawn(
       ffmpegBin(),
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-reconnect',
-        '1',
-        '-reconnect_streamed',
-        '1',
-        '-reconnect_delay_max',
-        '5',
-        '-i',
-        workingStreamUrl,
-        '-f',
-        's16le',
-        '-acodec',
-        'pcm_s16le',
-        '-ac',
-        '1',
-        '-ar',
-        '48000',
-        'pipe:1',
-      ],
+      ffmpegPcmArgs(['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', hit.streamUrl]),
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
     ffmpeg.stdout?.on('error', ignorePipeErr);
     ffmpeg.on('error', ignorePipeErr);
     ffmpeg.stderr?.on('data', () => undefined);
-    return { ffmpeg, ytdlp: null };
+    return { ffmpeg, ytdlp: null, cached: true };
   }
 
-  const hasCookies = cookiesStatus().loaded;
-  const extractorArgs =
-    workingExtractorArgs ||
-    process.env.YTDLP_EXTRACTOR_ARGS?.trim() ||
-    (hasCookies ? COOKIE_CLIENTS[0]! : ANON_CLIENTS[0]!);
-  const opts: RunOpts = {
-    extractorArgs,
-    impersonate: workingImpersonate || process.env.YTDLP_IMPERSONATE === '1',
-    needJs: /player_client=(web|mweb|web_safari)\b/.test(extractorArgs),
-    skipCookies: workingSkipCookies,
-  };
+  let ytdlpArgs: string[];
+  if (hit?.infoPath && hit.opts) {
+    // Meta aşamasının info JSON'u: yeniden çıkarım yok, doğrudan indirme
+    ytdlpArgs = ['-f', 'bestaudio/best', '-o', '-', '--quiet', ...buildCommonArgs(hit.opts), '--load-info-json', hit.infoPath];
+  } else {
+    const hasCookies = cookiesStatus().loaded;
+    const extractorArgs =
+      workingExtractorArgs ??
+      splitExtractorEnv(process.env.YTDLP_EXTRACTOR_ARGS).forced ??
+      (hasCookies ? COOKIE_CLIENTS[0]! : ANON_CLIENTS[0]!);
+    const opts: RunOpts = {
+      extractorArgs,
+      impersonate: workingImpersonate || process.env.YTDLP_IMPERSONATE === '1',
+      needJs: /player_client=(web|mweb|web_safari)\b/.test(extractorArgs),
+      skipCookies: workingSkipCookies,
+    };
+    const target = fallbackSource ? normalizeYoutubeSource(fallbackSource) : source;
+    ytdlpArgs = ['-f', 'bestaudio/best', '-o', '-', '--quiet', ...buildCommonArgs(opts), target];
+  }
 
-  const ytdlp = spawn(
-    ytdlpBin(),
-    ['-f', 'bestaudio/best', '-o', '-', '--quiet', ...buildCommonArgs(opts), source],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
-  );
-
-  const ffmpeg = spawn(
-    ffmpegBin(),
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-i',
-      'pipe:0',
-      '-f',
-      's16le',
-      '-acodec',
-      'pcm_s16le',
-      '-ac',
-      '1',
-      '-ar',
-      '48000',
-      'pipe:1',
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  );
+  const ytdlp = spawn(ytdlpBin(), ytdlpArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const ffmpeg = spawn(ffmpegBin(), ffmpegPcmArgs(['-i', 'pipe:0']), { stdio: ['pipe', 'pipe', 'pipe'] });
 
   ytdlp.stdout!.pipe(ffmpeg.stdin!);
   ytdlp.stdout?.on('error', ignorePipeErr);
@@ -658,7 +760,7 @@ export function openPcmStream(rawSource: string): {
     }
   });
 
-  return { ffmpeg, ytdlp };
+  return { ffmpeg, ytdlp, cached: Boolean(hit?.infoPath) };
 }
 
 export function logProcessLines(proc: ReturnType<typeof spawn>, label: string) {
