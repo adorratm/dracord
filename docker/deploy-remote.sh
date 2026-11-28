@@ -101,7 +101,10 @@ docker image prune -f >/dev/null || true
 fi
 
 echo "==> Generate LiveKit prod config from .env"
+LK_CFG=docker/livekit.prod.yaml
+LK_BEFORE="$(sha256sum "$LK_CFG" 2>/dev/null | cut -d' ' -f1 || true)"
 bash docker/generate-livekit-prod.sh .env
+LK_AFTER="$(sha256sum "$LK_CFG" 2>/dev/null | cut -d' ' -f1 || true)"
 
 echo "==> Ensure data plane"
 docker compose \
@@ -109,7 +112,21 @@ docker compose \
   -f docker/docker-compose.zd.yml \
   -f docker/docker-compose.prod.yml \
   --env-file .env \
-  up -d postgres pgbouncer redis elasticsearch livekit
+  up -d postgres pgbouncer redis elasticsearch
+
+# LiveKit ayarı yalnızca açılışta okunur: dosya değiştiyse tek seferlik yeniden oluştur
+# (ses odaları birkaç saniye yeniden bağlanır). Değişmediyse dokunma.
+LK_ARGS=(up -d --no-deps)
+if [[ -n "$LK_BEFORE" && "$LK_BEFORE" != "$LK_AFTER" ]]; then
+  echo "==> LiveKit config changed — recreating livekit once"
+  LK_ARGS+=(--force-recreate)
+fi
+docker compose \
+  -f docker/docker-compose.yml \
+  -f docker/docker-compose.zd.yml \
+  -f docker/docker-compose.prod.yml \
+  --env-file .env \
+  "${LK_ARGS[@]}" livekit
 
 USE_REGISTRY="${DRACORD_USE_REGISTRY:-0}"
 if [[ -n "${DRACORD_IMAGE_TAG:-}" ]]; then

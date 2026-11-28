@@ -27,6 +27,9 @@ services:
 
   livekit:
     command: ["--config", "/etc/livekit.yaml", "--bind", "0.0.0.0"]
+    # Aynı makinede ~50 konteyner var: CPU sıkışınca ses sunucusu önce çalışsın
+    # (varsayılan 1024; yalnızca çekişme anında etkili, boşta sınır koymaz)
+    cpu_shares: 4096
     volumes:
       - ./livekit.prod.yaml:/etc/livekit.yaml:ro
     ports:

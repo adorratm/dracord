@@ -38,6 +38,25 @@ if [[ ${#LIVEKIT_API_SECRET} -lt 32 ]]; then
   exit 1
 fi
 
+# LIVEKIT_NODE_IP yoksa sunucunun kendi genel IPv4'ünü kullan (Hetzner: eth0'da doğrudan).
+# Yoksa LiveKit açılışta STUN ile IP bulmaya çalışır; "could not validate external IP"
+# olunca istemciler UDP'ye ulaşamayıp TCP'ye düşer (yüksek ping, takılma).
+is_public_ipv4() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  case "$1" in
+    10.*|127.*|169.254.*|192.168.*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 1 ;;
+    172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 1 ;;
+  esac
+  return 0
+}
+if [[ -z "${LIVEKIT_NODE_IP:-}" ]] && command -v ip >/dev/null 2>&1; then
+  DETECTED_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}' || true)"
+  if [[ -n "$DETECTED_IP" ]] && is_public_ipv4 "$DETECTED_IP"; then
+    LIVEKIT_NODE_IP="$DETECTED_IP"
+    echo "==> LiveKit node_ip: sunucunun genel IPv4'ü kullanılıyor"
+  fi
+fi
+
 NODE_IP_LINE=""
 if [[ -n "${LIVEKIT_NODE_IP:-}" ]]; then
   NODE_IP_LINE="  node_ip: \"${LIVEKIT_NODE_IP}\""

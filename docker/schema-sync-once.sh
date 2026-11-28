@@ -40,14 +40,24 @@ COMPOSE=(docker compose
 echo "==> One-shot API boot: synchronize=true + direct postgres (not pgbouncer)"
 # run blocks until we stop it; timeout after sync window
 # Not: docker compose run --no-build desteklemez (eski compose flag)
+# `timeout` yalnızca compose CLI'yı öldürür; konteyner çalışmaya devam eder ve --rm
+# uygulanmaz. Her deploy NODE_ENV=development + synchronize=true bir API kopyasını
+# sonsuza dek açık bırakıyordu. Adlandır, sonra kesin kaldır (önceki sızıntılar dahil).
+SYNC_NAME="dracord-schema-sync"
+cleanup_sync() {
+  docker rm -f "$SYNC_NAME" >/dev/null 2>&1 || true
+  docker ps -aq --filter 'name=docker-api-run-' | xargs -r docker rm -f >/dev/null 2>&1 || true
+}
+cleanup_sync
 set +e
-timeout 60 "${COMPOSE[@]}" run --rm --no-deps \
+timeout 60 "${COMPOSE[@]}" run --rm --no-deps --name "$SYNC_NAME" \
   -e NODE_ENV=development \
   -e DATABASE_SYNCHRONIZE=true \
   -e DATABASE_URL="$DIRECT_URL" \
   api
 rc=$?
 set -e
+cleanup_sync
 echo "    run exit=$rc (124=timeout expected after sync)"
 
 echo "==> Tables:"
