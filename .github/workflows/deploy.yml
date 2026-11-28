@@ -34,12 +34,42 @@ env:
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/dracord
 
 jobs:
+  # Sunucuya dokunmayan push'lar (yalnız masaüstü / mobil / doküman) sunucuda imaj çekip
+  # nginx'i yeniden yüklemesin: her deploy ses odalarında anlık sıçramaya yol açabiliyor.
+  # İstemci güncellemeleri (masaüstü sürümü, OTA) yine de çalışır.
+  changes:
+    name: Detect server changes
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.detect.outputs.server }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect
+        id: detect
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          SERVER=true
+          if [[ "${{ github.event_name }}" == "push" && -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] \
+            && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "$BEFORE" "${{ github.sha }}")"
+            echo "$FILES" | bash scripts/ci/server-paths.sh && SERVER=true || SERVER=false
+          fi
+          echo "server=${SERVER}" >> "$GITHUB_OUTPUT"
+          echo "Server deploy needed: ${SERVER}"
+
   build:
     name: Build images (GHCR)
+    needs: changes
     # desktop version bump commit’leri ([skip ci]) yeniden deploy etmesin
     if: >-
+      needs.changes.outputs.server == 'true' && (
       github.event_name == 'workflow_dispatch' ||
-      !contains(github.event.head_commit.message || '', '[skip ci]')
+      !contains(github.event.head_commit.message || '', '[skip ci]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # müzik botu imajı isteğe bağlı: derlenemezse web/api/admin deploy'u yine çıkar
@@ -205,8 +235,12 @@ jobs:
   # Deploy yeşil → istemci güncellemeleri (EAS OTA + desktop version bump)
   client-updates:
     name: Client updates (OTA + desktop)
-    needs: deploy
-    if: success()
+    needs: [changes, deploy]
+    # sunucu deploy'u başarılı olduysa ya da sunucu değişmediği için hiç gerekmediyse
+    if: >-
+      ${{ !cancelled() && (
+      needs.deploy.result == 'success' ||
+      (needs.deploy.result == 'skipped' && needs.changes.outputs.server == 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
