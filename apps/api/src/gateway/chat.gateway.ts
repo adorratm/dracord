@@ -235,9 +235,9 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
 
       const timer = setTimeout(() => {
         this.offlineTimers.delete(user.sub);
-        // Hâlâ soket yoksa çevrimdışı işaretle
-        if (this.socketsByUser.has(user.sub)) return;
         void (async () => {
+          // Hâlâ soket yoksa çevrimdışı işaretle — diğer API kopyalarına da bak
+          if (await this.userHasSocketAnywhere(user.sub)) return;
           // Ses kanalındaysa kısa süre online tut; ardından hayalet roster temizle
           try {
             const locs = await this.voicePresence.getUserVoiceLocations(user.sub);
@@ -277,6 +277,24 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
   }
 
+  /**
+   * Kullanıcının herhangi bir API kopyasında açık soketi var mı?
+   * socketsByUser yalnızca BU kopyanın belleği. API birden fazla kopyayla (round-robin)
+   * çalışıyor: bağlantısı kısa kopup diğer kopyaya bağlanan kullanıcı burada "yok" görünür
+   * ve 90 sn sonra ses odasından atılıyordu. Redis adapter üzerinden tüm kopyalara sor;
+   * cevap alınamazsa kullanıcıyı atma (yanlış atmak, hayalet bırakmaktan kötü).
+   */
+  private async userHasSocketAnywhere(userId: string): Promise<boolean> {
+    if (this.socketsByUser.has(userId)) return true;
+    try {
+      const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+      return sockets.length > 0;
+    } catch (err) {
+      this.logger.warn(`Cross-instance socket check failed: ${(err as Error).message}`);
+      return true;
+    }
+  }
+
   /** Soketsiz ses presence → leaveEverywhere + offline */
   private scheduleVoiceOrphanCleanup(userId: string) {
     if (this.config.get<string>('VOICE_ORPHAN_CLEANUP') === 'false') return;
@@ -284,8 +302,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
       this.voiceOrphanTimers.delete(userId);
-      if (this.socketsByUser.has(userId)) return;
       void (async () => {
+        if (await this.userHasSocketAnywhere(userId)) return;
         const left = await this.voicePresence.leaveEverywhere(userId);
         if (left.length > 0) {
           this.gatewayMetrics.recordVoiceOrphanClear(left.length);
@@ -296,7 +314,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
             `Voice orphan cleaned user=${userId} channels=${left.length}`,
           );
         }
-        if (this.socketsByUser.has(userId)) return;
+        if (await this.userHasSocketAnywhere(userId)) return;
         const pub = await this.presence.markDisconnected(userId);
         this.gatewayMetrics.recordOffline();
         this.server.emit(SocketEvents.PRESENCE_UPDATE, {
