@@ -18,12 +18,31 @@ function env(hw: Record<string, boolean>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('resolveShareCodec', () => {
-  it('uses AV1 on the GPU with temporal-only layers (hardware has no spatial SVC)', async () => {
+  it('uses AV1 on the GPU with temporal layers when the encoder supports them', async () => {
     const info = env({ av1: true, h264: true });
     const r = await resolveShareCodec(cap, 'av1');
-    expect(r.options).toEqual({ videoCodec: 'av1', backupCodec: true, scalabilityMode: 'L1T3' });
+    expect(r.options).toEqual({ videoCodec: 'av1', backupCodec: true, scalabilityMode: 'L1T3', simulcast: false });
     expect(r.note).toBeUndefined();
     expect(info.mock.calls[0]![0].video.scalabilityMode).toBe('L1T3');
+  });
+
+  it('uses single-layer AV1 when only that runs on the GPU (RTX 4070 Super, Chromium 152)', async () => {
+    vi.stubGlobal('RTCRtpSender', {
+      getCapabilities: () => ({ codecs: ['VP8', 'H264', 'VP9', 'AV1'].map((c) => ({ mimeType: `video/${c}` })) }),
+    });
+    vi.stubGlobal('navigator', {
+      mediaCapabilities: {
+        encodingInfo: async (cfg: { video: { contentType: string; scalabilityMode?: string } }) => ({
+          supported: true,
+          smooth: true,
+          powerEfficient: cfg.video.contentType === 'video/AV1' && !cfg.video.scalabilityMode,
+        }),
+      },
+    });
+    const r = await resolveShareCodec(cap, 'av1');
+    expect(r.used).toBe('av1');
+    expect(r.options).toEqual({ videoCodec: 'av1', backupCodec: true, scalabilityMode: 'L1T1', simulcast: false });
+    expect(r.note).toBeUndefined();
   });
 
   it('falls back to hardware H.264 when AV1 would be encoded on the CPU', async () => {

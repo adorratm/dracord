@@ -97,7 +97,7 @@ async function hardwareEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scal
 }
 
 export type ResolvedShareCodec = {
-  options: { videoCodec?: 'h264' | 'vp9' | 'av1'; backupCodec?: boolean; scalabilityMode?: 'L1T3' };
+  options: { videoCodec?: 'h264' | 'vp9' | 'av1'; backupCodec?: boolean; scalabilityMode?: 'L1T1' | 'L1T3'; simulcast?: boolean };
   /** gerçekte kullanılan codec */
   used: ShareCodec;
   /** kullanıcıya gösterilecek not (seçilen codec yerine başka biri kullanıldıysa) */
@@ -113,9 +113,18 @@ export type ResolvedShareCodec = {
 export async function resolveShareCodec(cap: ShareCap, choice: ShareCodec = loadShareCodec()): Promise<ResolvedShareCodec> {
   if (choice === 'auto' || !canSendCodec(choice)) return { options: {}, used: 'auto' };
   if (choice === 'h264') return { options: { videoCodec: 'h264' }, used: 'h264' };
-  const hw = await hardwareEncode(choice, cap, 'L1T3');
-  if (hw === null) return { options: shareCodecPublishOptions(choice), used: choice };
-  if (hw) return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T3' }, used: choice };
+  // Önce zamansal katmanlı (L1T3), sonra tek katman. RTX 4070 Super + Chromium 152 ölçümü:
+  // AV1 tek katman EKRAN KARTINDA, AV1 L1T3 işlemcide. Tek akış (simulcast kapalı): birden
+  // fazla çözünürlükte AV1'in de donanımda kodlanacağı doğrulanamıyor; AV1 çözemeyen
+  // izleyiciler yedek VP8'i alır.
+  const hwLayers = await hardwareEncode(choice, cap, 'L1T3');
+  if (hwLayers === null) return { options: shareCodecPublishOptions(choice), used: choice };
+  if (hwLayers) {
+    return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T3', simulcast: false }, used: choice };
+  }
+  if (await hardwareEncode(choice, cap)) {
+    return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T1', simulcast: false }, used: choice };
+  }
   const name = choice === 'av1' ? 'AV1' : 'VP9';
   // H.264 Windows'ta neredeyse her ekran kartında donanımla kodlanır; tarayıcı bunu da
   // "değil" diyorsa sorgu bu makinede güvenilmez demektir — yine de işlemcide AV1/VP9'dan
