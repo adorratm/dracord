@@ -2598,7 +2598,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     setError(null);
     screenShareBusyRef.current = true;
 
-    const shareCap = screenShareCaptureResolution(audioSettingsRef.current);
+    let shareCap = screenShareCaptureResolution(audioSettingsRef.current);
     const shareCaptureOpts = (withAudio: boolean) =>
       ({
         audio: withAudio,
@@ -2612,6 +2612,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
     // AV1/VP9 ekran kartında kodlanamıyorsa işlemciye düşer (6 fps, bulanık) → H.264'e geç
     const codec = await resolveShareCodec(shareCap);
+    if (codec.capture) shareCap = codec.capture;
     if (codec.note) setError(codec.note);
     const sharePublishOpts = {
       simulcast: true,

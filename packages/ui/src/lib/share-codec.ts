@@ -48,6 +48,11 @@ export function shareCodecPublishOptions(c: ShareCodec = loadShareCodec()): { vi
   return { videoCodec: c, backupCodec: true };
 }
 
+const SHARE_FALLBACK_CAPS: ShareCap[] = [
+  { width: 2560, height: 1440, frameRate: 60, maxBitrate: 10_000_000 },
+  { width: 1920, height: 1080, frameRate: 60, maxBitrate: 8_000_000 },
+];
+
 export type ShareCap = { width: number; height: number; frameRate: number; maxBitrate: number };
 
 /**
@@ -98,6 +103,8 @@ async function hardwareEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scal
 
 export type ResolvedShareCodec = {
   options: { videoCodec?: 'h264' | 'vp9' | 'av1'; backupCodec?: boolean; scalabilityMode?: 'L1T1' | 'L1T3'; simulcast?: boolean };
+  /** ekran kartı bu çözünürlükte kodlayabildiği için yakalama çözünürlüğü düşürüldü */
+  capture?: ShareCap;
   /** gerçekte kullanılan codec */
   used: ShareCodec;
   /** kullanıcıya gösterilecek not (seçilen codec yerine başka biri kullanıldıysa) */
@@ -124,6 +131,20 @@ export async function resolveShareCodec(cap: ShareCap, choice: ShareCodec = load
   }
   if (await hardwareEncode(choice, cap)) {
     return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T1', simulcast: false }, used: choice };
+  }
+  // Ayardaki çözünürlükte (ör. 4K) donanım kodlayıcı yoksa 1440p / 1080p'de dene: bulanık
+  // H.264'e düşmektense bir kademe düşük çözünürlükte AV1 çok daha net.
+  for (const lower of SHARE_FALLBACK_CAPS) {
+    if (lower.height >= cap.height) continue;
+    const c: ShareCap = { ...lower, frameRate: Math.min(cap.frameRate, lower.frameRate), maxBitrate: Math.min(cap.maxBitrate, lower.maxBitrate) };
+    if (await hardwareEncode(choice, c)) {
+      return {
+        options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T1', simulcast: false },
+        used: choice,
+        capture: c,
+        note: `Ekran kartı ${choice.toUpperCase()}'i ${cap.width}×${cap.height}'de kodlayamıyor — ${c.width}×${c.height} ile paylaşılıyor.`,
+      };
+    }
   }
   const name = choice === 'av1' ? 'AV1' : 'VP9';
   // H.264 Windows'ta neredeyse her ekran kartında donanımla kodlanır; tarayıcı bunu da

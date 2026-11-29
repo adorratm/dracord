@@ -92,3 +92,24 @@ describe('resolveShareCodec', () => {
     expect((await resolveShareCodec(cap, 'h264')).options).toEqual({ videoCodec: 'h264' });
   });
 });
+
+describe('resolution fallback', () => {
+  it('shares AV1 at 1440p when the GPU cannot encode the 4K setting', async () => {
+    vi.stubGlobal('RTCRtpSender', {
+      getCapabilities: () => ({ codecs: ['VP8', 'H264', 'AV1'].map((c) => ({ mimeType: `video/${c}` })) }),
+    });
+    vi.stubGlobal('navigator', {
+      mediaCapabilities: {
+        encodingInfo: async (cfg: { video: { contentType: string; height: number; scalabilityMode?: string } }) => ({
+          supported: true,
+          smooth: true,
+          powerEfficient: cfg.video.contentType === 'video/AV1' && !cfg.video.scalabilityMode && cfg.video.height <= 1440,
+        }),
+      },
+    });
+    const r = await resolveShareCodec({ width: 3840, height: 2160, frameRate: 30, maxBitrate: 20_000_000 }, 'av1');
+    expect(r.used).toBe('av1');
+    expect(r.capture).toEqual({ width: 2560, height: 1440, frameRate: 30, maxBitrate: 10_000_000 });
+    expect(r.note).toMatch(/2560×1440/);
+  });
+});

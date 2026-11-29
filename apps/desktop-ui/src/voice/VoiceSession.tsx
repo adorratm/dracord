@@ -1692,7 +1692,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
 
     const wantAudio = selection.systemAudio;
-    const shareCap = screenShareCaptureResolution(audioSettingsRef.current);
+    let shareCap = screenShareCaptureResolution(audioSettingsRef.current);
     // ≥30 FPS / oyun: framerate koru; düşük FPS metin: çözünürlük
     const preferFps = shareCap.frameRate >= 30;
     const shareCaptureOpts = (withAudio: boolean) =>
@@ -1708,6 +1708,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
     // AV1/VP9 ekran kartında kodlanamıyorsa işlemciye düşer (6 fps, bulanık) → H.264'e geç
     const codec = await resolveShareCodec(shareCap);
+    if (codec.capture) shareCap = codec.capture;
     if (codec.note) setStatus(codec.note);
     const sharePublishOpts = {
       simulcast: true,

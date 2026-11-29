@@ -1379,6 +1379,7 @@ function registerWindowIpc() {
       ? complete.gpuDevice.map((d) => ({ active: d.active, vendorId: d.vendorId, deviceId: d.deviceId, driverVersion: d.driverVersion }))
       : [];
     return {
+      app: app.getVersion(),
       electron: process.versions.electron,
       chrome: process.versions.chrome,
       av1HwFlag: process.platform === 'win32',

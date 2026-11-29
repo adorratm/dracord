@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { SHARE_CODECS, canSendCodec, loadShareCodec, probeEncode, saveShareCodec, type EncodeProbe, type ShareCodec } from '../lib/share-codec';
+import { SHARE_CODECS, canSendCodec, loadShareCodec, probeEncode, resolveShareCodec, saveShareCodec, type EncodeProbe, type ShareCodec } from '../lib/share-codec';
+import { loadVoiceAudioSettings, screenShareCaptureResolution } from '../lib/voice-settings';
 import { SettingsSection } from './SettingsControls';
 import { cn } from '../lib/cn';
 
@@ -15,6 +16,16 @@ const fmtProbe = (p: EncodeProbe) =>
 /** Ekran kartının ekran paylaşımı codec'lerini gerçekten kodlayıp kodlayamadığını raporla */
 async function runHardwareTest(): Promise<string> {
   const lines: string[] = [];
+  // Paylaşım başlarken verilecek kararın aynısı (senin çözünürlük/FPS ayarınla)
+  try {
+    const mine = screenShareCaptureResolution(loadVoiceAudioSettings());
+    const choice = loadShareCodec();
+    const d = await resolveShareCodec(mine, choice);
+    lines.push(`— senin ayarın: ${mine.width}x${mine.height} @${mine.frameRate}, ${Math.round(mine.maxBitrate / 1000)} kbps · seçili: ${choice}`);
+    lines.push(`paylaşımda kullanılacak: ${d.used}${d.options.scalabilityMode ? ' ' + d.options.scalabilityMode : ''}${d.capture ? ` @ ${d.capture.width}x${d.capture.height}` : ''}${d.note ? ` · not: ${d.note}` : ''}`);
+  } catch (e) {
+    lines.push(`karar hesaplanamadı: ${e instanceof Error ? e.message : String(e)}`);
+  }
   const caps = [
     { width: 1920, height: 1080, frameRate: 60, maxBitrate: 8_000_000 },
     { width: 2560, height: 1440, frameRate: 60, maxBitrate: 10_000_000 },
