@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveShareCodec } from './share-codec';
+import { probeEncode, resolveShareCodec } from './share-codec';
 
 const cap = { width: 1920, height: 1080, frameRate: 60, maxBitrate: 6_000_000 };
 
@@ -8,7 +8,7 @@ function env(hw: Record<string, boolean>) {
     getCapabilities: () => ({ codecs: ['VP8', 'H264', 'VP9', 'AV1'].map((c) => ({ mimeType: `video/${c}` })) }),
   });
   const encodingInfo = vi.fn(async (cfg: { video: { contentType: string; scalabilityMode?: string } }) => {
-    const codec = cfg.video.contentType.split('/')[1]!.toLowerCase();
+    const codec = cfg.video.contentType.split('/')[1]!.split(';')[0]!.toLowerCase();
     return { supported: true, smooth: true, powerEfficient: hw[codec] ?? false };
   });
   vi.stubGlobal('navigator', { mediaCapabilities: { encodingInfo } });
@@ -39,8 +39,23 @@ describe('resolveShareCodec', () => {
     expect((await resolveShareCodec(cap, 'vp9')).used).toBe('h264');
   });
 
-  it('uses VP8 when neither has a hardware encoder', async () => {
+  it('still prefers H.264 when the browser reports no hardware encoder at all', async () => {
     env({});
+    const r = await resolveShareCodec(cap, 'av1');
+    expect(r.used).toBe('h264');
+  });
+
+  it('asks for H.264 with a high level so 1080p60 is not misjudged as unsupported', async () => {
+    env({ h264: true });
+    const probes = await probeEncode('h264', cap);
+    expect(probes.length).toBe(2);
+    expect(probes.every((p) => /profile-level-id=(42e034|640034)/.test(p.contentType))).toBe(true);
+    expect(probes.some((p) => 'powerEfficient' in p && p.powerEfficient)).toBe(true);
+  });
+
+  it('uses VP8 when H.264 cannot be sent at all', async () => {
+    env({});
+    vi.stubGlobal('RTCRtpSender', { getCapabilities: () => ({ codecs: [{ mimeType: 'video/VP8' }, { mimeType: 'video/AV1' }] }) });
     const r = await resolveShareCodec(cap, 'av1');
     expect(r.used).toBe('auto');
     expect(r.options).toEqual({});

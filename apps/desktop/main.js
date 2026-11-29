@@ -1359,6 +1359,35 @@ function registerWindowIpc() {
     }
   });
 
+  // Ayarlar › Ekran paylaşımı codec'i › Donanımı test et: GPU'nun video kodlama profilleri
+  ipcMain.handle('gpu:encode-info', async () => {
+    const pick = (obj, depth = 0, out = {}) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return out;
+      for (const [k, v] of Object.entries(obj)) {
+        if (/encod/i.test(k)) out[k] = v;
+        else if (v && typeof v === 'object') pick(v, depth + 1, out);
+      }
+      return out;
+    };
+    let complete = null;
+    try {
+      complete = await app.getGPUInfo('complete');
+    } catch (err) {
+      complete = { error: String(err) };
+    }
+    const devices = Array.isArray(complete?.gpuDevice)
+      ? complete.gpuDevice.map((d) => ({ active: d.active, vendorId: d.vendorId, deviceId: d.deviceId, driverVersion: d.driverVersion }))
+      : [];
+    return {
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      av1HwFlag: process.platform === 'win32',
+      featureStatus: app.getGPUFeatureStatus(),
+      devices,
+      encode: pick(complete),
+    };
+  });
+
   ipcMain.on('window:is-frameless', (event) => {
     event.returnValue = frameless;
   });

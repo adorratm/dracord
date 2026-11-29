@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('dracordDesktop', {
   /** OS başlangıç / tepsi / autoUpdate tercihlerini main process’e uygula */
   setSystemPrefs: (prefs) => ipcRenderer.invoke('system-prefs:set', prefs),
   getSystemPrefs: () => ipcRenderer.invoke('system-prefs:get'),
+  /** ekran kartı video kodlama bilgisi (donanım testi) */
+  getGpuEncodeInfo: () => ipcRenderer.invoke('gpu:encode-info'),
   /** Genel harici link */
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   /** Google OAuth — kapatılabilir Electron penceresi (sistem sekmesi kapanmaz) */

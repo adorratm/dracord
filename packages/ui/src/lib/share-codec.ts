@@ -48,29 +48,52 @@ export function shareCodecPublishOptions(c: ShareCodec = loadShareCodec()): { vi
   return { videoCodec: c, backupCodec: true };
 }
 
-type ShareCap = { width: number; height: number; frameRate: number; maxBitrate: number };
+export type ShareCap = { width: number; height: number; frameRate: number; maxBitrate: number };
 
-/** Kodlayıcı donanımda mı (GPU)? mediaCapabilities yoksa null = bilinmiyor */
-async function hardwareEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scalabilityMode?: string): Promise<boolean | null> {
+/**
+ * WebRTC encodingInfo içerik tipleri. H.264'te profile-level-id verilmezse varsayılan
+ * Level 3.1 (en fazla 720p30) kabul edilir → 1080p60 / 1440p "desteklenmiyor" çıkar ve
+ * kontrol yanlış sonuç verir. Yüksek seviye (5.2) sorulur; iki yaygın profil denenir.
+ */
+const ENCODE_TYPES: Record<'h264' | 'vp9' | 'av1', string[]> = {
+  h264: ['video/H264;profile-level-id=42e034;packetization-mode=1', 'video/H264;profile-level-id=640034;packetization-mode=1'],
+  vp9: ['video/VP9'],
+  av1: ['video/AV1'],
+};
+
+export type EncodeProbe = { contentType: string; supported: boolean; smooth: boolean; powerEfficient: boolean } | { contentType: string; error: string };
+
+/** Ham encodingInfo sonuçları (ayarlar ekranındaki donanım testi için) */
+export async function probeEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scalabilityMode?: string): Promise<EncodeProbe[]> {
   const mc = typeof navigator !== 'undefined' ? navigator.mediaCapabilities : undefined;
-  if (!mc?.encodingInfo) return null;
-  const contentType = codec === 'h264' ? 'video/H264' : codec === 'vp9' ? 'video/VP9' : 'video/AV1';
-  try {
-    const info = await mc.encodingInfo({
-      type: 'webrtc',
-      video: {
-        contentType,
-        width: cap.width,
-        height: cap.height,
-        bitrate: cap.maxBitrate,
-        framerate: cap.frameRate,
-        ...(scalabilityMode ? { scalabilityMode } : {}),
-      },
-    } as MediaEncodingConfiguration);
-    return info.supported ? info.powerEfficient : false;
-  } catch {
-    return null;
+  if (!mc?.encodingInfo) return [];
+  const out: EncodeProbe[] = [];
+  for (const contentType of ENCODE_TYPES[codec]) {
+    try {
+      const info = await mc.encodingInfo({
+        type: 'webrtc',
+        video: {
+          contentType,
+          width: cap.width,
+          height: cap.height,
+          bitrate: cap.maxBitrate,
+          framerate: cap.frameRate,
+          ...(scalabilityMode ? { scalabilityMode } : {}),
+        },
+      } as MediaEncodingConfiguration);
+      out.push({ contentType, supported: info.supported, smooth: info.smooth, powerEfficient: info.powerEfficient });
+    } catch (e) {
+      out.push({ contentType, error: e instanceof Error ? e.message : String(e) });
+    }
   }
+  return out;
+}
+
+/** Kodlayıcı donanımda mı (GPU)? Sorgulanamıyorsa null = bilinmiyor */
+async function hardwareEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scalabilityMode?: string): Promise<boolean | null> {
+  const probes = (await probeEncode(codec, cap, scalabilityMode)).filter((p): p is Extract<EncodeProbe, { supported: boolean }> => 'supported' in p);
+  if (!probes.length) return null;
+  return probes.some((p) => p.supported && p.powerEfficient);
 }
 
 export type ResolvedShareCodec = {
@@ -94,11 +117,14 @@ export async function resolveShareCodec(cap: ShareCap, choice: ShareCodec = load
   if (hw === null) return { options: shareCodecPublishOptions(choice), used: choice };
   if (hw) return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T3' }, used: choice };
   const name = choice === 'av1' ? 'AV1' : 'VP9';
-  if (canSendCodec('h264') && (await hardwareEncode('h264', cap)) !== false) {
+  // H.264 Windows'ta neredeyse her ekran kartında donanımla kodlanır; tarayıcı bunu da
+  // "değil" diyorsa sorgu bu makinede güvenilmez demektir — yine de işlemcide AV1/VP9'dan
+  // çok daha hafif olan H.264'ü kullan.
+  if (canSendCodec('h264')) {
     return {
       options: { videoCodec: 'h264' },
       used: 'h264',
-      note: `Bu cihazda ${name} ekran kartıyla kodlanamıyor — akıcı görüntü için H.264 kullanılıyor.`,
+      note: `Bu cihazda ${name} ekran kartıyla kodlanamıyor — akıcı görüntü için H.264 kullanılıyor. Ayrıntı: Ayarlar › Ekran paylaşımı codec'i › Donanımı test et.`,
     };
   }
   return {
