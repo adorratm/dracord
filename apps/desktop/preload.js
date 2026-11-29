@@ -1,10 +1,25 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+let frameless = false;
+try {
+  frameless = Boolean(ipcRenderer.sendSync('window:is-frameless'));
+} catch {
+  frameless = false;
+}
+
 contextBridge.exposeInMainWorld('windowControls', {
   minimize: () => ipcRenderer.send('window-minimize'),
   maximize: () => ipcRenderer.send('window-maximize'),
   close: () => ipcRenderer.send('window-close'),
   isElectron: true,
+  /** işletim sistemi başlık çubuğu yok: kontroller uygulamanın üst barında */
+  frameless,
+  isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+  onMaximizedChange: (callback) => {
+    const handler = (_event, maximized) => callback(Boolean(maximized));
+    ipcRenderer.on('window:maximized-changed', handler);
+    return () => ipcRenderer.removeListener('window:maximized-changed', handler);
+  },
 });
 
 contextBridge.exposeInMainWorld('dracordDesktop', {

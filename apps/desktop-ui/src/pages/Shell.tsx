@@ -44,7 +44,14 @@ import {
   saveLocalPrefs,
   syncDesktopSystemPrefs,
 } from '../lib/client-settings';
-import { readGuildLastChannel, readLastChannel, rememberChannel } from '../lib/lastChannel';
+import {
+  canRestoreVoice,
+  isVoiceLikeChannel,
+  noteVoiceActive,
+  readGuildLastChannel,
+  readLastChannel,
+  rememberChannel,
+} from '../lib/lastChannel';
 import { useVoiceSession } from '../voice/VoiceSession';
 import { ChatPanel } from '../views/ChatPanel';
 import { VoicePanel } from '../views/VoicePanel';
@@ -301,7 +308,16 @@ export function Shell() {
 
   const pickChannel = (guildId: string, chs: ChannelSummary[]) => {
     const preferId = readGuildLastChannel(guildId);
-    const prefer = preferId ? chs.find((c) => c.id === preferId) : undefined;
+    const found = preferId ? chs.find((c) => c.id === preferId) : undefined;
+    // Ses kanalı açmak = katılmak. Sunucuya tıklamak kimseyi sese sokmasın; yalnızca
+    // zaten o kanaldaysak (veya az önce oradaysak) ses kanalına dön.
+    const prefer =
+      found &&
+      isVoiceLikeChannel(found.type) &&
+      voice.voiceChannelId !== found.id &&
+      !canRestoreVoice()
+        ? undefined
+        : found;
     return (
       prefer ??
       chs.find((c) => c.type === 'TEXT') ??
@@ -327,7 +343,24 @@ export function Shell() {
       if (!g.length) return;
       const last = readLastChannel();
       if (last && g.some((x) => x.id === last.guildId)) {
-        setView({ kind: 'channel', guildId: last.guildId, channelId: last.channelId });
+        if (canRestoreVoice()) {
+          setView({ kind: 'channel', guildId: last.guildId, channelId: last.channelId });
+          return;
+        }
+        // Uzun aradan sonra: son kanal ses kanalıysa yerine metin kanalı aç (otomatik katılma yok)
+        void client
+          .getGuildChannels(last.guildId)
+          .then((chs) => {
+            const lastCh = chs.find((c) => c.id === last.channelId);
+            if (lastCh && !isVoiceLikeChannel(lastCh.type)) {
+              setView({ kind: 'channel', guildId: last.guildId, channelId: last.channelId });
+              return;
+            }
+            const text = chs.find((c) => c.type === 'TEXT') ?? chs.find((c) => !isVoiceLikeChannel(c.type));
+            if (text) openChannel(last.guildId, text.id);
+            else setView({ kind: 'home' });
+          })
+          .catch(() => setView({ kind: 'home' }));
         return;
       }
       void client.getGuildChannels(g[0].id).then((chs) => {
@@ -573,6 +606,28 @@ export function Shell() {
     },
     [voice],
   );
+
+  const [windowMaximized, setWindowMaximized] = useState(false);
+  useEffect(() => {
+    const ctl = window.windowControls;
+    if (!ctl?.frameless) return;
+    void ctl.isMaximized?.().then((m) => setWindowMaximized(Boolean(m))).catch(() => undefined);
+    return ctl.onMaximizedChange?.((m) => setWindowMaximized(m));
+  }, []);
+
+  // Seste olduğumuz sürece "son ses zamanı"nı tazele (kapanış/çökme anına en yakın değer kalsın)
+  useEffect(() => {
+    if (!voice.connected || !voice.voiceChannelId) return;
+    noteVoiceActive();
+    const t = window.setInterval(() => noteVoiceActive(), 60_000);
+    const onUnload = () => noteVoiceActive();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('beforeunload', onUnload);
+      noteVoiceActive();
+    };
+  }, [voice.connected, voice.voiceChannelId]);
 
   // AFK kanalı: zorla sessizlik (mic+kulaklık); çıkınca aç — web parity
   useEffect(() => {
@@ -1263,11 +1318,9 @@ export function Shell() {
     }
   }, [voice.voiceChannelType, voice.screenSharing, voice.toggleScreenShare]);
 
-  const electronApi = (
-    window as unknown as {
-      electronAPI?: { minimize?: () => void; maximize?: () => void; close?: () => void };
-    }
-  ).electronAPI;
+  // Windows: işletim sistemi başlık çubuğu yok → küçült/büyüt/kapat bizim üst barımızda
+  const winCtl = typeof window !== 'undefined' ? window.windowControls : undefined;
+  const frameless = Boolean(winCtl?.frameless);
 
   const selfStatus = liveMemberStatus(user?.id ?? '', user?.status);
 
@@ -1394,12 +1447,14 @@ export function Shell() {
             />
           </div>
         }
+        draggable={frameless}
         windowControls={
-          electronApi
+          frameless && winCtl
             ? {
-                onMinimize: () => electronApi.minimize?.(),
-                onMaximize: () => electronApi.maximize?.(),
-                onClose: () => electronApi.close?.(),
+                onMinimize: () => winCtl.minimize(),
+                onMaximize: () => winCtl.maximize(),
+                onClose: () => winCtl.close(),
+                maximized: windowMaximized,
               }
             : undefined
         }

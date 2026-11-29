@@ -203,6 +203,10 @@ interface Window {
     maximize: () => void;
     close: () => void;
     isElectron: boolean;
+    /** işletim sistemi başlık çubuğu yok (Windows) */
+    frameless?: boolean;
+    isMaximized?: () => Promise<boolean>;
+    onMaximizedChange?: (callback: (maximized: boolean) => void) => () => void;
   };
   dracordDesktop?: DracordDesktopApi;
 }

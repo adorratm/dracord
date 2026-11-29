@@ -297,7 +297,12 @@ function registerMediaCaptureHandlers() {
 /** Sadece açıkça istenirse Vite; aksi halde paketli ui/ (ERR_CONNECTION_REFUSED önlenir) */
 const preferVite = process.env.DRACORD_ELECTRON_DEV === '1';
 
-const frameless = process.env.DRACORD_FRAMELESS === 'true';
+// Windows: kendi başlık çubuğumuz (küçült/büyüt/kapat uygulamanın üst barında). macOS'ta
+// yerel trafik ışıkları kalır. DRACORD_FRAMELESS=true/false ile zorlanabilir.
+const frameless =
+  process.env.DRACORD_FRAMELESS !== undefined
+    ? process.env.DRACORD_FRAMELESS === 'true'
+    : process.platform === 'win32';
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null;
@@ -1195,6 +1200,9 @@ function createWindow() {
     minHeight: 640,
     frame: !frameless,
     titleBarStyle: frameless ? 'hidden' : 'default',
+    // çerçevesizken de kenarlardan boyutlandırma, Aero Snap ve gölge kalsın
+    thickFrame: true,
+    resizable: true,
     autoHideMenuBar: true,
     backgroundColor: '#11131e',
     title: 'Dracord',
@@ -1249,6 +1257,18 @@ function createWindow() {
       mainWindow.minimize();
     }
   });
+
+  // başlık çubuğundaki büyüt/geri al simgesi için
+  const sendMaximized = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send(
+      'window:maximized-changed',
+      mainWindow.isMaximized() || mainWindow.isFullScreen(),
+    );
+  };
+  for (const ev of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+    mainWindow.on(ev, sendMaximized);
+  }
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -1331,6 +1351,15 @@ function registerWindowIpc() {
       console.warn('[shell:open-oauth]', err);
       return { ok: false, error: 'open_failed' };
     }
+  });
+
+  ipcMain.on('window:is-frameless', (event) => {
+    event.returnValue = frameless;
+  });
+
+  ipcMain.handle('window:is-maximized', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return Boolean(win && (win.isMaximized() || win.isFullScreen()));
   });
 
   ipcMain.on('window-minimize', (event) => {

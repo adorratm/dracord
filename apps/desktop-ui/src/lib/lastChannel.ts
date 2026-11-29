@@ -31,3 +31,33 @@ export function readGuildLastChannel(guildId: string): string | null {
     return null;
   }
 }
+
+/**
+ * Açılışta son ses kanalına geri dönme.
+ * Son açılan kanal bir ses kanalıysa uygulama onu açınca otomatik katılıyordu: bilgisayarı
+ * sabah açan kullanıcı kendini ses odasında buluyordu. Artık yalnızca seste son görülme
+ * yakın zamandaysa (yeniden başlatma, güncelleme, çökme) geri dönülür.
+ */
+const LAST_VOICE_AT_KEY = 'dracord.desktop.lastVoiceActiveAt';
+export const VOICE_RESTORE_WINDOW_MS = 60 * 60 * 1000;
+
+export function noteVoiceActive(now = Date.now()) {
+  try {
+    localStorage.setItem(LAST_VOICE_AT_KEY, String(now));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function canRestoreVoice(now = Date.now()): boolean {
+  try {
+    const at = Number(localStorage.getItem(LAST_VOICE_AT_KEY));
+    return Number.isFinite(at) && at > 0 && now - at <= VOICE_RESTORE_WINDOW_MS;
+  } catch {
+    return false;
+  }
+}
+
+export function isVoiceLikeChannel(type: string | null | undefined): boolean {
+  return type === 'VOICE' || type === 'GAME' || type === 'WATCH_PARTY';
+}
