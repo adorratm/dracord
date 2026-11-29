@@ -16,7 +16,7 @@ import {
   loadNoiseEngine,
   usePushToTalk,
   useVoiceInputSettings,
-  shareCodecPublishOptions,
+  resolveShareCodec,
 } from '@dracord/ui';
 import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dracord/sdk';
 import type { VoiceTakeoverPayload } from '@dracord/types';
@@ -2610,6 +2610,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         contentHint: 'detail' as const,
       }) as const;
 
+    // AV1/VP9 ekran kartında kodlanamıyorsa işlemciye düşer (6 fps, bulanık) → H.264'e geç
+    const codec = await resolveShareCodec(shareCap);
+    if (codec.note) setError(codec.note);
     const sharePublishOpts = {
       simulcast: true,
       screenShareEncoding: {
@@ -2617,7 +2620,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         maxFramerate: shareCap.frameRate,
       },
       screenShareSimulcastLayers: screenShareSimulcastLayersForHeight(shareCap.height),
-      ...shareCodecPublishOptions(),
+      ...codec.options,
       degradationPreference: 'maintain-resolution' as const,
     };
 

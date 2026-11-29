@@ -33,7 +33,8 @@ export function ShareCodecSettings({ embedded = false }: { embedded?: boolean })
         ))}
       </div>
       <p className="px-space-md pb-space-md font-body-sm text-outline">
-        Bir sonraki paylaşımda geçerli olur. VP9/AV1 seçince desteklemeyen izleyiciler için ayrıca VP8 gönderilir. Farkı görmek için
+        Bir sonraki paylaşımda geçerli olur. VP9/AV1 seçince desteklemeyen izleyiciler için ayrıca VP8 gönderilir. Ekran kartın
+        VP9/AV1'i donanımla kodlayamıyorsa akıcı kalması için otomatik olarak H.264 kullanılır. Farkı görmek için
         yayının sağ üstündeki <strong>istatistik</strong> düğmesini aç.
       </p>
     </>

@@ -35,7 +35,7 @@ import {
   toWindowsVks,
   usePushToTalk,
   useVoiceInputSettings,
-  shareCodecPublishOptions,
+  resolveShareCodec,
 } from '@dracord/ui';
 import { API_URL } from '../config';
 import {
@@ -1706,6 +1706,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         contentHint: (preferFps ? 'motion' : 'detail') as 'motion' | 'detail',
       }) as const;
 
+    // AV1/VP9 ekran kartında kodlanamıyorsa işlemciye düşer (6 fps, bulanık) → H.264'e geç
+    const codec = await resolveShareCodec(shareCap);
+    if (codec.note) setStatus(codec.note);
     const sharePublishOpts = {
       simulcast: true,
       screenShareEncoding: {
@@ -1713,7 +1716,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         maxFramerate: shareCap.frameRate,
       },
       screenShareSimulcastLayers: screenShareSimulcastLayersForHeight(shareCap.height),
-      ...shareCodecPublishOptions(),
+      ...codec.options,
       degradationPreference: (preferFps
         ? 'maintain-framerate'
         : 'maintain-resolution') as 'maintain-framerate' | 'maintain-resolution',

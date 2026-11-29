@@ -31,6 +31,12 @@ app.commandLine.appendSwitch('disable-gpu-program-cache');
 app.commandLine.appendSwitch('disk-cache-size', '1');
 // WebRTC STUN DNS (-105): Chromium AsyncDns Windows'ta sık bozuluyor
 app.commandLine.appendSwitch('disable-features', 'AsyncDns');
+// Windows: Chromium AV1 donanım kodlamayı (WebRTC) varsayılan olarak KAPALI tutar; ekran
+// paylaşımında AV1 seçilince işlemciyle kodlanıyor, RTX 40 / RX 7000 / Arc'ta bile 6 fps ve
+// bulanık görüntü. Donanım kodlayıcı yoksa uygulama H.264'e düşer (share-codec.ts).
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('enable-features', 'WebRtcAV1HWEncode');
+}
 // IPv6 AAAA hatalarını azalt (STUN lookup)
 app.commandLine.appendSwitch('disable-ipv6');
 // Peer join/leave UI tonları jest olmadan da çalsın

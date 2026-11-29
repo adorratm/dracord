@@ -47,3 +47,63 @@ export function shareCodecPublishOptions(c: ShareCodec = loadShareCodec()): { vi
   if (c === 'h264') return { videoCodec: 'h264' };
   return { videoCodec: c, backupCodec: true };
 }
+
+type ShareCap = { width: number; height: number; frameRate: number; maxBitrate: number };
+
+/** Kodlayıcı donanımda mı (GPU)? mediaCapabilities yoksa null = bilinmiyor */
+async function hardwareEncode(codec: 'h264' | 'vp9' | 'av1', cap: ShareCap, scalabilityMode?: string): Promise<boolean | null> {
+  const mc = typeof navigator !== 'undefined' ? navigator.mediaCapabilities : undefined;
+  if (!mc?.encodingInfo) return null;
+  const contentType = codec === 'h264' ? 'video/H264' : codec === 'vp9' ? 'video/VP9' : 'video/AV1';
+  try {
+    const info = await mc.encodingInfo({
+      type: 'webrtc',
+      video: {
+        contentType,
+        width: cap.width,
+        height: cap.height,
+        bitrate: cap.maxBitrate,
+        framerate: cap.frameRate,
+        ...(scalabilityMode ? { scalabilityMode } : {}),
+      },
+    } as MediaEncodingConfiguration);
+    return info.supported ? info.powerEfficient : false;
+  } catch {
+    return null;
+  }
+}
+
+export type ResolvedShareCodec = {
+  options: { videoCodec?: 'h264' | 'vp9' | 'av1'; backupCodec?: boolean; scalabilityMode?: 'L1T3' };
+  /** gerçekte kullanılan codec */
+  used: ShareCodec;
+  /** kullanıcıya gösterilecek not (seçilen codec yerine başka biri kullanıldıysa) */
+  note?: string;
+};
+
+/**
+ * Seçilen codec'i paylaşım başlamadan doğrula.
+ * VP9/AV1 GPU'da kodlanamıyorsa yazılımla (işlemci) kodlanır: yüksek çözünürlükte 5-6 fps ve
+ * bulanık görüntü. O durumda donanımlı H.264'e düş. Donanım kodlayıcılar uzamsal SVC
+ * (L3T3) desteklemez — istenirse Chromium yine yazılıma döner — bu yüzden L1T3 (yalnız zamansal).
+ */
+export async function resolveShareCodec(cap: ShareCap, choice: ShareCodec = loadShareCodec()): Promise<ResolvedShareCodec> {
+  if (choice === 'auto' || !canSendCodec(choice)) return { options: {}, used: 'auto' };
+  if (choice === 'h264') return { options: { videoCodec: 'h264' }, used: 'h264' };
+  const hw = await hardwareEncode(choice, cap, 'L1T3');
+  if (hw === null) return { options: shareCodecPublishOptions(choice), used: choice };
+  if (hw) return { options: { videoCodec: choice, backupCodec: true, scalabilityMode: 'L1T3' }, used: choice };
+  const name = choice === 'av1' ? 'AV1' : 'VP9';
+  if (canSendCodec('h264') && (await hardwareEncode('h264', cap)) !== false) {
+    return {
+      options: { videoCodec: 'h264' },
+      used: 'h264',
+      note: `Bu cihazda ${name} ekran kartıyla kodlanamıyor — akıcı görüntü için H.264 kullanılıyor.`,
+    };
+  }
+  return {
+    options: {},
+    used: 'auto',
+    note: `Bu cihazda ${name} ekran kartıyla kodlanamıyor — VP8 kullanılıyor.`,
+  };
+}
