@@ -147,7 +147,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const [joinOpen, setJoinOpen] = useState(false);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [extrasOpen, setExtrasOpen] = useState(false);
-  const [extrasTab, setExtrasTab] = useState<'events' | 'boost' | 'levels'>('events');
+  const [extrasTab, setExtrasTab] = useState<'events' | 'boost' | 'levels' | 'giveaways'>('events');
   const [favoriteGuildIds, setFavoriteGuildIds] = useState<string[]>([]);
   const [guildOrderIds, setGuildOrderIds] = useState<string[]>([]);
 
@@ -1673,6 +1673,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           setExtrasTab('levels');
           setExtrasOpen(true);
         }}
+        onGiveaways={() => {
+          setServerMenuOpen(false);
+          setExtrasTab('giveaways');
+          setExtrasOpen(true);
+        }}
         onCreateChannel={
           canManageChannels
             ? () => {
@@ -1707,6 +1712,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
             guildPermissions?.platformAdmin ||
             (guildPermissions?.permissions ?? []).includes('MANAGE_GUILD'),
         )}
+        canModerate={(guildPermissions?.permissions ?? []).includes('MODERATE_MEMBERS')}
         inCall={Boolean(voice?.voiceChannelId)}
         onGuildUpdated={(g) => {
           setGuilds((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...g } : x)));

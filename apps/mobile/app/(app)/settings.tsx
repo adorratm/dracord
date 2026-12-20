@@ -1,5 +1,6 @@
 import { YearRecapView } from '../../components/YearRecapView';
 import { StreakView } from '../../components/StreakView';
+import { MyBirthdaySettings, ProfileDecorPicker } from '../../components/ProfileExtras';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Alert,
@@ -597,6 +598,8 @@ export default function SettingsScreen() {
             >
               <Text style={primaryBtnText}>Kaydet</Text>
             </Pressable>
+            {user ? <ProfileDecorPicker client={client} user={user} onSaved={() => void refreshUser()} /> : null}
+            <MyBirthdaySettings client={client} />
           </>
         )}
 

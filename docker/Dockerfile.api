@@ -4,7 +4,7 @@
 # - Use `yarn workspaces focus` so mobile/desktop/expo deps are NOT installed.
 # - BuildKit cache mount keeps .yarn berry cache across builds on the VPS.
 
-FROM node:current-alpine3.23 AS deps
+FROM node:26.15.1-alpine AS deps
 WORKDIR /app
 ENV YARN_ENABLE_GLOBAL_CACHE=1 \
     YARN_ENABLE_TELEMETRY=0 \
@@ -42,7 +42,7 @@ RUN yarn workspace @dracord/types build \
 WORKDIR /app/apps/api
 RUN yarn build
 
-FROM node:current-alpine3.23 AS runner
+FROM node:26.15.1-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/package.json /app/yarn.lock /app/.yarnrc.yml ./

@@ -161,7 +161,7 @@ const MemberRow = memo(function MemberRow({
         opacity: offline ? 0.72 : 1,
       }}
     >
-      <UserAvatar displayName={user.displayName} imageUrl={user.avatarUrl} size={36} status={st} />
+      <UserAvatar displayName={user.displayName} imageUrl={user.avatarUrl} size={36} status={st} decoration={user.avatarDecoration} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>
           {user.displayName}

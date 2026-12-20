@@ -12,6 +12,7 @@ export function ServerMenu({
   onEvents,
   onBoost,
   onLevels,
+  onGiveaways,
   onSettings,
   onCreateChannel,
   onCreateCategory,
@@ -26,6 +27,7 @@ export function ServerMenu({
   onEvents?: () => void;
   onBoost?: () => void;
   onLevels?: () => void;
+  onGiveaways?: () => void;
   onSettings?: () => void;
   onCreateChannel?: () => void;
   onCreateCategory?: () => void;
@@ -76,6 +78,9 @@ export function ServerMenu({
           ) : null}
           {onLevels ? (
             <MenuItem icon="military_tech" label="Seviyeler" onPress={onLevels} />
+          ) : null}
+          {onGiveaways ? (
+            <MenuItem icon="redeem" label="Çekilişler" onPress={onGiveaways} />
           ) : null}
           {onCreateChannel ? (
             <MenuItem icon="tag" label="Kanal oluştur" onPress={onCreateChannel} />

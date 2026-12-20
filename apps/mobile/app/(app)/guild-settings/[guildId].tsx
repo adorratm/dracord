@@ -29,6 +29,8 @@ import { uploadImageFromUri } from '../../../lib/uploadMobile';
 import { ShellHeader } from '../../../components/shell/AppShell';
 import { Icon } from '../../../components/Icon';
 import { ThemedSwitch } from '../../../components/ThemedSwitch';
+import { CommunitySettings } from '../../../components/guild-settings/CommunitySettings';
+import { ChannelExtrasSheet, slowModeLabel } from '../../../components/guild-settings/ChannelExtrasSheet';
 import {
   CreateCategorySheet,
   CreateChannelSheet,
@@ -88,6 +90,7 @@ type Tab =
   | 'members'
   | 'moderation'
   | 'slash'
+  | 'community'
   | 'invite';
 
 type ChipProps = {
@@ -139,6 +142,7 @@ export default function GuildSettingsScreen() {
   const [members, setMembers] = useState<PublicUser[]>([]);
   const [invite, setInvite] = useState<GuildInviteDto | null>(null);
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [extrasChannel, setExtrasChannel] = useState<ChannelSummary | null>(null);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [newRole, setNewRole] = useState('');
   const newRoleColor = '#5865F2';
@@ -263,6 +267,7 @@ export default function GuildSettingsScreen() {
       ['members', 'Üyeler', canModMembers || canManage],
       ['moderation', 'Moderasyon', canManage],
       ['slash', 'Slash', canManage],
+      ['community', 'Topluluk', canManage],
       ['invite', 'Davet', true],
     ];
     return all.filter(([, , ok]) => ok);
@@ -341,6 +346,15 @@ export default function GuildSettingsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Stack.Screen options={{ headerShown: false }} />
       <ShellHeader title="Sunucu ayarları" />
+      <ChannelExtrasSheet
+        client={client}
+        channel={extrasChannel}
+        onClose={() => setExtrasChannel(null)}
+        onUpdated={(c) => {
+          setExtrasChannel(c);
+          setChannels((list) => list.map((x) => (x.id === c.id ? c : x)));
+        }}
+      />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -554,8 +568,17 @@ export default function GuildSettingsScreen() {
                     <Icon name={channelIconName(c.type)} size={18} color={colors.textMuted} />
                     <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>
                       {c.name}
+                      {slowModeLabel(c.slowModeSec) ? (
+                        <Text style={{ color: colors.textMuted, fontSize: 12 }}>{`  · 🐢 ${slowModeLabel(c.slowModeSec)}`}</Text>
+                      ) : null}
+                      {c.isAnnouncement ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{'  · 📣'}</Text> : null}
                     </Text>
                   </View>
+                  {c.type === 'TEXT' ? (
+                    <Pressable onPress={() => setExtrasChannel(c)} style={{ marginRight: 14 }} accessibilityLabel={`#${c.name} ayarları`}>
+                      <Text style={{ color: colors.primary }}>Ayarlar</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={() => {
                       Alert.alert('Kanal sil', `#${c.name} silinsin mi?`, [
@@ -994,6 +1017,16 @@ export default function GuildSettingsScreen() {
             )}
           </>
         )}
+
+        {tab === 'community' && guild && canManage ? (
+          <CommunitySettings
+            client={client}
+            guild={guild}
+            channels={channels.filter((c) => c.type === 'TEXT').map((c) => ({ id: c.id, name: c.name }))}
+            roles={roles}
+            onGuildUpdated={setGuild}
+          />
+        ) : null}
 
         {tab === 'invite' && (
           <>

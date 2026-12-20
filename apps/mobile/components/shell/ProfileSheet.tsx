@@ -21,6 +21,28 @@ export type ProfileAction = {
   onSelect: () => void;
 };
 
+/** F1 — profil efekti (web'de CSS animasyon; mobilde kart üstünde sabit süs) */
+const PROFILE_FX: Record<string, string> = { sparkles: '✨', snow: '❄️', hearts: '💗', embers: '🔥', bubbles: '🫧' };
+const FX_SPOTS: Array<[number, number, number]> = [
+  [6, 12, 14],
+  [22, 58, 10],
+  [38, 20, 12],
+  [55, 64, 14],
+  [70, 14, 10],
+  [86, 50, 13],
+  [93, 8, 9],
+];
+
+const GAME_LABEL: Record<string, string> = {
+  billiards: '🎱 Bilardo',
+  okey: '🀄 Okey',
+  bowling: '🎳 Bowling',
+  tavla: '🎲 Tavla',
+  blackjack: '🃏 Blackjack',
+  trivia: '❓ Bilgi',
+  words: '🔤 Kelime',
+};
+
 export function ProfileSheet({
   user,
   onClose,
@@ -87,6 +109,15 @@ export function ProfileSheet({
                 resizeMode="cover"
               />
             ) : null}
+            {user.profileEffect && PROFILE_FX[user.profileEffect] ? (
+              <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+                {FX_SPOTS.map(([l, t, sz], i) => (
+                  <Text key={i} style={{ position: 'absolute', left: `${l}%`, top: `${t}%`, fontSize: sz, opacity: 0.75 }}>
+                    {PROFILE_FX[user.profileEffect!]}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
           </View>
           <View style={{ paddingHorizontal: 20, marginTop: -28 }}>
             <UserAvatar
@@ -94,6 +125,7 @@ export function ProfileSheet({
               imageUrl={user.avatarUrl}
               size={72}
               status={st}
+              decoration={user.avatarDecoration}
             />
             <Text style={{ color: colors.text, fontWeight: '800', fontSize: 22, marginTop: 10 }}>
               {user.displayName}
@@ -220,6 +252,30 @@ export function ProfileSheet({
             ) : null}
             {user.bio ? (
               <Text style={{ color: colors.text, lineHeight: 20, marginTop: 10 }}>{user.bio}</Text>
+            ) : null}
+            {showcase && ((showcase.games?.length ?? 0) > 0 || (showcase.tournamentWins ?? 0) > 0) ? (
+              <View style={{ marginTop: 12 }}>
+                <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 1, marginBottom: 6 }}>OYUNLAR</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {(showcase.tournamentWins ?? 0) > 0 ? (
+                    <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: 'rgba(255,184,108,0.15)' }}>
+                      <Text style={{ color: '#ffb86c', fontWeight: '700', fontSize: 12 }}>🏆 {showcase.tournamentWins} turnuva</Text>
+                    </View>
+                  ) : null}
+                  {(showcase.games ?? []).map((g) => (
+                    <View
+                      key={g.kind}
+                      accessibilityLabel={`${g.played} oyun, ${g.wins} galibiyet${g.best ? `, en iyi ${g.best.toLocaleString('tr-TR')} puan` : ''}`}
+                      style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.surfaceHigh }}
+                    >
+                      <Text style={{ color: colors.text, fontSize: 12 }}>
+                        {GAME_LABEL[g.kind] ?? (g.name ? `🎮 ${g.name}` : g.kind)} · {g.wins}/{g.played}
+                        {g.best ? <Text style={{ color: colors.textMuted }}>{` · 🏅 ${g.best.toLocaleString('tr-TR')}`}</Text> : null}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
             ) : null}
             {user.roles && user.roles.length > 0 ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>

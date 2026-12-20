@@ -19,3 +19,4 @@ theme
 !.env.example
 agent-transcripts
 agent-tools
+**/secrets

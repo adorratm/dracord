@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:26-bookworm-slim AS deps
+FROM node:26.15.1-bookworm-slim AS deps
 WORKDIR /app
 ENV YARN_ENABLE_GLOBAL_CACHE=1 \
     YARN_ENABLE_TELEMETRY=0 \
@@ -35,7 +35,7 @@ COPY apps/music-bot ./apps/music-bot
 RUN yarn workspace @dracord/types build
 RUN yarn workspace @dracord/music-bot build
 
-FROM node:26-bookworm-slim AS runner
+FROM node:26.15.1-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 # yt-dlp nightly + curl_cffi — YouTube android_vr / bot duvarı düzeltmeleri için

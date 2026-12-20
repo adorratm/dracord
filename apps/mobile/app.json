@@ -6,7 +6,9 @@
     "orientation": "default",
     "scheme": "dracord",
     "userInterfaceStyle": "automatic",
-    "runtimeVersion": "0.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
       "url": "https://u.expo.dev/REPLACE_AFTER_EAS_INIT",
       "fallbackToCacheTimeout": 0,
@@ -34,9 +36,40 @@
           "spotify"
         ],
         "UIBackgroundModes": [
-          "audio",
-          "voip"
-        ]
+          "audio"
+        ],
+        "NSPhotoLibraryUsageDescription": "Profil fotoğrafı, sunucu simgesi ve mesaj eki seçmek için fotoğraflarına erişilir.",
+        "NSPhotoLibraryAddUsageDescription": "Paylaşılan görselleri fotoğraflarına kaydetmek için kullanılır.",
+        "NSLocalNetworkUsageDescription": "Sesli odalarda en iyi bağlantı yolunu bulmak için yerel ağ kullanılabilir."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1"
+            ]
+          }
+        ],
+        "NSPrivacyTracking": false
       }
     },
     "android": {
@@ -56,7 +89,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#11131e"
+        "backgroundColor": "#1e1e2e"
       }
     },
     "plugins": [
@@ -65,6 +98,14 @@
       "expo-secure-store",
       "expo-web-browser",
       "expo-apple-authentication",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Profil fotoğrafı, sunucu simgesi ve mesaj eki seçmek için fotoğraflarına erişilir.",
+          "cameraPermission": "Kamera ile görüntülü katılım ve fotoğraf çekmek için kullanılır.",
+          "microphonePermission": "Sesli odalarda konuşmak için mikrofon gerekir."
+        }
+      ],
       "expo-video",
       "expo-font",
       [

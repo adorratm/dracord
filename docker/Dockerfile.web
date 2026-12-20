@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:current-alpine3.23 AS deps
+FROM node:26.15.1-alpine AS deps
 WORKDIR /app
 ENV YARN_ENABLE_GLOBAL_CACHE=1 \
     YARN_ENABLE_TELEMETRY=0 \
@@ -51,7 +51,7 @@ RUN yarn workspace @dracord/types build \
 WORKDIR /app/apps/web
 RUN yarn build
 
-FROM node:current-alpine3.23 AS runner
+FROM node:26.15.1-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000

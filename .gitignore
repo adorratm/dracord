@@ -46,3 +46,11 @@ apps/desktop/sync-test.txt
 
 # derleme sırasında indirilen üçüncü taraf ikililer (ör. PresentMon)
 apps/desktop/vendor/
+
+# Google Play / store service account keys
+*-service-account*.json
+dracord-*.json
+
+# Expo CNG — native klasörler EAS/prebuild ile app.json + eklentilerden üretilir
+apps/mobile/android/
+apps/mobile/ios/

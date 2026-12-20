@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, Text, View } from 'react-native';
-import type { GuildEventDto, GuildSummary, MemberLevelDto } from '@dracord/types';
+import type { ChannelSummary, GuildEventDto, GuildSummary, MemberLevelDto } from '@dracord/types';
+import { useRouter } from 'expo-router';
 import { guildBoostLevel } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
 import { useAuth } from '../../lib/auth';
@@ -10,6 +11,7 @@ import { TournamentsTab } from './TournamentsTab';
 import { SubscriptionsTab } from './SubscriptionsTab';
 import { LfgTab } from './LfgTab';
 import { ChallengesCard } from './ChallengesCard';
+import { GiveawaysTab } from './GiveawaysTab';
 
 /** Sunucu etkinlikleri + boost — web sidebar menü parity */
 export function GuildExtrasSheet({
@@ -20,25 +22,37 @@ export function GuildExtrasSheet({
   initialTab = 'events',
   onGuildUpdated,
   canManage = false,
+  canModerate = false,
   inCall = false,
 }: {
   open: boolean;
   onClose: () => void;
   guildId: string | null;
   guild: GuildSummary | null;
-  initialTab?: 'events' | 'boost' | 'levels' | 'sounds' | 'stats' | 'tournaments' | 'lfg' | 'subscriptions';
+  initialTab?: 'events' | 'boost' | 'levels' | 'sounds' | 'stats' | 'tournaments' | 'lfg' | 'subscriptions' | 'giveaways';
   onGuildUpdated?: (g: GuildSummary) => void;
   /** MANAGE_GUILD — soundboard ses ekle/sil */
   canManage?: boolean;
+  /** MODERATE_MEMBERS — çekiliş başlatma (web ile aynı) */
+  canModerate?: boolean;
   /** Ses kanalındaysa kayıt kapalı */
   inCall?: boolean;
 }) {
   const { client, user } = useAuth();
-  const [tab, setTab] = useState<'events' | 'boost' | 'levels' | 'sounds' | 'stats' | 'tournaments' | 'lfg' | 'subscriptions'>(initialTab);
+  const [tab, setTab] = useState<'events' | 'boost' | 'levels' | 'sounds' | 'stats' | 'tournaments' | 'lfg' | 'subscriptions' | 'giveaways'>(initialTab);
   const [board, setBoard] = useState<MemberLevelDto[]>([]);
   const [myLevel, setMyLevel] = useState<MemberLevelDto | null>(null);
   const [events, setEvents] = useState<GuildEventDto[]>([]);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  const [gameRooms, setGameRooms] = useState<ChannelSummary[]>([]);
+  useEffect(() => {
+    if (!open || !guildId || tab !== 'tournaments') return;
+    void client
+      .getGuildChannels(guildId)
+      .then((l) => setGameRooms(l.filter((c) => c.type === 'GAME')))
+      .catch(() => setGameRooms([]));
+  }, [open, guildId, client, tab]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -119,6 +133,7 @@ export function GuildExtrasSheet({
             <Chip label="Sesler" active={tab === 'sounds'} onPress={() => setTab('sounds')} />
             <Chip label="Takım ara" active={tab === 'lfg'} onPress={() => setTab('lfg')} />
             <Chip label="Turnuva" active={tab === 'tournaments'} onPress={() => setTab('tournaments')} />
+            <Chip label="Çekiliş" active={tab === 'giveaways'} onPress={() => setTab('giveaways')} />
             <Chip label="Abonelik" active={tab === 'subscriptions'} onPress={() => setTab('subscriptions')} />
             {canManage ? <Chip label="İstatistik" active={tab === 'stats'} onPress={() => setTab('stats')} /> : null}
             <Pressable onPress={onClose} style={{ marginLeft: 'auto', padding: 8 }}>
@@ -126,12 +141,27 @@ export function GuildExtrasSheet({
             </Pressable>
           </View>
 
-          {tab === 'subscriptions' && guildId ? (
+          {tab === 'giveaways' && guildId && user ? (
+            <GiveawaysTab client={client} guildId={guildId} meId={user.id} canHost={canManage || canModerate} />
+          ) : tab === 'subscriptions' && guildId ? (
             <SubscriptionsTab client={client} guildId={guildId} />
           ) : tab === 'lfg' && guildId && user ? (
             <LfgTab client={client} guildId={guildId} meId={user.id} />
           ) : tab === 'tournaments' && guildId && user ? (
-            <TournamentsTab client={client} guildId={guildId} meId={user.id} canManage={canManage} />
+            <TournamentsTab
+              client={client}
+              guildId={guildId}
+              meId={user.id}
+              canManage={canManage}
+              onPlayGame={(game) => {
+                const room = gameRooms.find((c) => c.gameKind === game);
+                if (!room) return undefined;
+                return () => {
+                  onClose();
+                  router.push(`/(app)/activity/${guildId}/${room.id}`);
+                };
+              }}
+            />
           ) : tab === 'stats' && guildId && canManage ? (
             <StatsTab client={client} guildId={guildId} />
           ) : tab === 'sounds' && guildId ? (

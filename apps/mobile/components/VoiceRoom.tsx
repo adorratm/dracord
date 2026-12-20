@@ -16,6 +16,8 @@ import { useSoundboard } from '../lib/useSoundboard';
 import { GamesStrip, MobileGameFrame, useMobileGameSessions } from './GameRoom';
 import { ScreenShareViewer } from './voice/ScreenShareViewer';
 import { CaptionsStrip } from './voice/CaptionsStrip';
+import { MahalleSheet } from './voice/MahalleSheet';
+import { useSpatialVoice } from '../lib/useSpatialVoice';
 
 /** Ses odası — kontroller alt VoiceConnectionBar’da */
 export function VoiceRoom({
@@ -193,6 +195,20 @@ export function VoiceRoom({
     }
   };
 
+  // D3 Mahalle — konumlu ses (web/desktop ile aynı protokol)
+  const [mahalleOpen, setMahalleOpen] = useState(false);
+  const spatialCtx = useMemo(
+    () => (inThisChannel && guildId ? { guildId, channelId: channel.id } : null),
+    [inThisChannel, guildId, channel.id],
+  );
+  const spatial = useSpatialVoice(
+    client,
+    spatialCtx,
+    user?.id,
+    members.map((m) => m.id),
+    voice.setSpatialGains,
+  );
+
   if (showChat && guildId) {
     return (
       <View style={{ flex: 1 }}>
@@ -245,6 +261,23 @@ export function VoiceRoom({
             {inThisChannel && voice.camOn ? ' · Kamera açık' : ''}
           </Text>
         </View>
+        {guildId && inThisChannel ? (
+          <Pressable
+            onPress={() => setMahalleOpen(true)}
+            hitSlop={8}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: spatial.enabled ? colors.primary : colors.surfaceHigh,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            accessibilityLabel={spatial.enabled ? 'Mahalle açık — yakındakini yüksek duyuyorsun' : 'Mahalle: konumlu ses'}
+          >
+            <Icon name="holiday_village" size={18} color={spatial.enabled ? colors.primaryOn : colors.text} />
+          </Pressable>
+        ) : null}
         {guildId ? (
           <Pressable
             onPress={() => setShowChat(true)}
@@ -264,6 +297,15 @@ export function VoiceRoom({
         ) : null}
       </View>
 
+      {user ? (
+        <MahalleSheet
+          open={mahalleOpen}
+          onClose={() => setMahalleOpen(false)}
+          spatial={spatial}
+          meId={user.id}
+          people={members.map((m) => ({ id: m.id, displayName: m.displayName, avatarUrl: m.avatarUrl, speaking: m.speaking }))}
+        />
+      ) : null}
       {/* Ses kanalı durum metni */}
       {liveChannel.voiceStatus || (inThisChannel && shell?.setVoiceStatus) ? (
         <View

@@ -1,7 +1,7 @@
 {
   "name": "dracord",
   "private": true,
-  "packageManager": "yarn@4.18.1",
+  "packageManager": "yarn@4.19.0",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -37,41 +37,50 @@
     "search:reindex": "yarn workspace @dracord/api search:reindex"
   },
   "devDependencies": {
-    "turbo": "^2.11.10",
+    "turbo": "^2.11.17",
     "typescript": "^6.0.3"
   },
   "volta": {
-    "node": "27.0.0-alpha.0.0.0",
-    "yarn": "4.18.1"
+    "node": "26.15.1",
+    "yarn": "4.19.0"
   },
   "dependencies": {
-    "framer-motion": "^14.9.0"
+    "framer-motion": "^15.0.3"
   },
   "resolutions": {
     "uuid": "11.1.1",
     "braces": "portal:./vendor/braces",
     "http-cache-semantics": "portal:./vendor/http-cache-semantics",
-    "source-map-js": "1.2.2",
-    "postcss": "8.5.29",
-    "postcss-selector-parser": "7.1.6",
+    "source-map-js": "1.3.0",
+    "postcss": "8.5.35",
+    "postcss-selector-parser": "7.2.1",
     "sprintf-js": "portal:./vendor/sprintf-js",
     "node-forge": "portal:./vendor/node-forge",
     "decode-uri-component": "portal:./vendor/decode-uri-component",
     "deepmerge": "portal:./vendor/deepmerge",
     "body-parser": "2.4.0",
     "express": "5.3.0",
-    "zod": "4.6.6",
+    "zod": "4.6.7",
     "multer": "2.5.0",
     "fast-uri": "3.1.9",
-    "undici@npm:^6.21.1": "6.29.1",
-    "undici@npm:^6.25.0": "6.29.1",
-    "undici@npm:^7.24.4": "7.30.1",
-    "undici@npm:^8.4.1": "8.12.3",
-    "follow-redirects": "1.16.2",
-    "glob@npm:^13.0.0": "14.0.4",
-    "minimatch@npm:^9.0.3": "11.0.5",
-    "minimatch@npm:^10.2.2": "11.0.5",
-    "minimatch@npm:^10.2.5": "11.0.5",
-    "minimatch@npm:10.2.6": "11.0.5"
+    "undici@npm:^6.21.1": "6.29.2",
+    "undici@npm:^6.25.0": "6.29.2",
+    "undici@npm:^7.24.4": "7.30.5",
+    "undici@npm:^8.4.1": "8.14.1",
+    "follow-redirects": "1.16.3",
+    "glob@npm:^13.0.0": "14.0.9",
+    "minimatch@npm:^9.0.3": "11.0.19",
+    "minimatch@npm:^10.2.2": "11.0.19",
+    "minimatch@npm:^10.2.5": "11.0.19",
+    "minimatch@npm:10.2.6": "11.0.19",
+    "tar": "8.1.10",
+    "css-what": "8.1.0",
+    "ws@npm:~8.21.0": "8.23.4",
+    "semver@npm:~7.7.3": "7.8.6",
+    "minimatch@npm:^10.2.6": "11.0.19",
+    "minimatch@npm:11.0.9": "11.0.19"
+  },
+  "engines": {
+    "node": ">=26.15.1"
   }
 }

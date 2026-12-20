@@ -52,6 +52,8 @@ import { Icon } from './Icon';
 import { useDataSaver } from '../lib/dataSaver';
 import { WhiteboardSheet } from './WhiteboardSheet';
 import { KanbanSheet } from './KanbanSheet';
+import { MediaGallerySheet } from './MediaGallerySheet';
+import { AnnouncementFollowSheet, slowModeLabel } from './guild-settings/ChannelExtrasSheet';
 import { FocusSheet } from './FocusSheet';
 import { LinkifiedText } from './LinkifiedText';
 import { UserAvatar } from './UserAvatar';
@@ -124,6 +126,9 @@ export function ChatView({
   const [boardOpen, setBoardOpen] = useState(false);
   const [kanbanOpen, setKanbanOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [followOpen, setFollowOpen] = useState(false);
+  const [followGuilds, setFollowGuilds] = useState<Array<{ id: string; name: string }>>([]);
   const [highlightId, setHighlightId] = useState<string | null>(aroundMessageId ?? null);
   const [scrolledAway, setScrolledAway] = useState(false);
   const [pendingNewCount, setPendingNewCount] = useState(0);
@@ -903,6 +908,30 @@ export function ChatView({
           >
             <Icon name="timer" size={16} color={colors.text} />
           </Pressable>
+          <Pressable
+            onPress={() => setMediaOpen(true)}
+            style={{ ...chipBtn, marginLeft: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel="Kanal medyası"
+          >
+            <Icon name="perm_media" size={16} color={colors.text} />
+          </Pressable>
+          {channel.isAnnouncement ? (
+            <Pressable
+              onPress={() => {
+                setFollowOpen(true);
+                void client
+                  .listGuilds()
+                  .then((l) => setFollowGuilds(l.map((g) => ({ id: g.id, name: g.name }))))
+                  .catch(() => setFollowGuilds([]));
+              }}
+              style={{ ...chipBtn, marginLeft: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Duyuru kanalını takip et"
+            >
+              <Icon name="campaign" size={16} color={colors.text} />
+            </Pressable>
+          ) : null}
         </View>
       ) : (
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 6, gap: 6 }}>
@@ -1321,7 +1350,11 @@ export function ChatView({
               /* typing TTL sunucuda */
             }, 2500);
           }}
-          placeholder={e2eeOn ? `🔒 ${channel.name || 'DM'} · şifreli mesaj` : `#${channel.name} kanalına mesaj`}
+          placeholder={
+            e2eeOn
+              ? `🔒 ${channel.name || 'DM'} · şifreli mesaj`
+              : `#${channel.name} kanalına mesaj${slowModeLabel(channel.slowModeSec) ? ` · yavaş mod: ${slowModeLabel(channel.slowModeSec)}` : ''}`
+          }
           placeholderTextColor={colors.textMuted}
           style={{ ...inputStyle, flex: 1, minHeight: 44, maxHeight: 120, paddingVertical: 10 }}
           multiline
@@ -1566,6 +1599,20 @@ export function ChatView({
       <WhiteboardSheet channelId={channel.id} open={boardOpen} onClose={() => setBoardOpen(false)} />
       <KanbanSheet channelId={channel.id} open={kanbanOpen} onClose={() => setKanbanOpen(false)} />
       <FocusSheet channelId={channel.id} open={focusOpen} onClose={() => setFocusOpen(false)} />
+      <MediaGallerySheet
+        channelId={channel.id}
+        channelName={channel.name}
+        open={mediaOpen}
+        onClose={() => setMediaOpen(false)}
+        onJump={(around) => {
+          const gid = guildId ?? channel.guildId;
+          if (gid) router.push({ pathname: `/(app)/channels/${gid}/${channel.id}`, params: { around } });
+          else router.push({ pathname: '/(app)/dms', params: { channelId: channel.id, around } });
+        }}
+      />
+      {channel.isAnnouncement ? (
+        <AnnouncementFollowSheet client={client} channel={channel} guilds={followGuilds} open={followOpen} onClose={() => setFollowOpen(false)} />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
@@ -1732,6 +1779,7 @@ const MessageRow = memo(function MessageRow({
         imageUrl={m.author?.avatarUrl || avatarFallback}
         size={32}
         statusRing={false}
+        decoration={m.author?.avatarDecoration}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>

@@ -139,9 +139,23 @@ type VoiceSessionApi = {
   getScreenShareTrack: (
     identity: string,
   ) => { track: RemoteTrack; width: number; height: number } | null;
+  /** D3 Mahalle — dinleyici olarak kişi başı ses kazancı (0..1); null = herkes tam ses */
+  setSpatialGains: (gains: Map<string, number> | null) => void;
 };
 
 const Ctx = createContext<VoiceSessionApi | null>(null);
+
+/** Mikrofon/uzak ses izine Mahalle kazancını uygula (RN'de livekit-client → react-native-webrtc `_setVolume`) */
+function applyTrackGain(track: RemoteTrack, owner: string | undefined, gains: Map<string, number> | null) {
+  const t = track as unknown as { setVolume?: (v: number) => void; source?: Track.Source };
+  if (t.source === Track.Source.ScreenShareAudio || typeof t.setVolume !== 'function') return;
+  const g = owner && gains ? (gains.get(owner) ?? 1) : 1;
+  try {
+    t.setVolume(g);
+  } catch {
+    /* native ses yok */
+  }
+}
 
 export function useVoiceSession() {
   const v = useContext(Ctx);
@@ -187,6 +201,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const pttHeldRef = useRef(false);
   const pttGateOpen = () => !pushToTalkRef.current || pttHeldRef.current;
   const deafenedRef = useRef(false);
+  /** D3 Mahalle — kişi başı kazanç; yeni abone olunan izlere de uygulanır */
+  const spatialGainsRef = useRef<Map<string, number> | null>(null);
   const intentionalLeaveRef = useRef(false);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const afkSilenceRef = useRef(false);
@@ -433,7 +449,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       lastSpokeAtRef.current = Date.now();
       afkVoiceChannelTrackedRef.current = channel.id;
 
-      const onTrackSubscribed = (track: RemoteTrack, pub: { kind?: Track.Kind }) => {
+      const onTrackSubscribed = (track: RemoteTrack, pub: { kind?: Track.Kind }, participant?: { identity: string }) => {
         // G2 — data saver: lowest video layer
         if (pub.kind === Track.Kind.Video && isDataSaverOn()) {
           try {
@@ -443,6 +459,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         }
         if (pub.kind === Track.Kind.Audio) {
+          applyTrackGain(track, participant?.identity, spatialGainsRef.current);
           const el = track.attach();
           if (typeof el === 'object' && el && 'muted' in el) {
             (el as HTMLAudioElement).muted = deafenedRef.current;
@@ -1052,8 +1069,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(id);
   }, [voiceChannelId, connected, client, disconnectLiveKit]);
 
+  const setSpatialGains = useCallback((gains: Map<string, number> | null) => {
+    spatialGainsRef.current = gains;
+    const room = roomRef.current;
+    if (!room) return;
+    for (const p of room.remoteParticipants.values()) {
+      for (const pub of p.trackPublications.values()) {
+        if (pub.kind === Track.Kind.Audio && pub.track) applyTrackGain(pub.track as RemoteTrack, p.identity, gains);
+      }
+    }
+  }, []);
+
   const value = useMemo<VoiceSessionApi>(
     () => ({
+      setSpatialGains,
       pushToTalk,
       setPushToTalk,
       pttHeld,
@@ -1112,6 +1141,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       getCameraTrack,
       getScreenShareTrack,
+      setSpatialGains,
     ],
   );
 

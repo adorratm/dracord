@@ -4,15 +4,18 @@ import type { DracordClient } from '@dracord/sdk';
 import {
   TOURNAMENT_AUTO_RESULT_GAMES,
   TOURNAMENT_FORMAT_LABEL,
+  TOURNAMENT_GAMES,
   TOURNAMENT_GAME_LABEL,
   TOURNAMENT_LIMITS,
   roundRobinStandings,
   tournamentMatchPlayers,
   type TournamentDto,
   type TournamentFormat,
+  type TournamentGame,
   type TournamentMatch,
 } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
+import { ChoiceRow, Field, Msg, Muted, type FormMsg } from '../form';
 
 const STATUS_TR: Record<TournamentDto['status'], string> = {
   registration: 'Kayıt açık',
@@ -57,10 +60,24 @@ function Btn({ label, onPress, primary, danger, disabled }: { label: string; onP
 }
 
 /** Turnuvalar (C2) — mobil: görüntüle, katıl, sonuç bildir; düzenleyici başlat/karar ver. Oluşturma web/desktop'ta. */
-export function TournamentsTab({ client, guildId, meId, canManage }: { client: DracordClient; guildId: string; meId: string; canManage: boolean }) {
+export function TournamentsTab({
+  client,
+  guildId,
+  meId,
+  canManage,
+  onPlayGame,
+}: {
+  client: DracordClient;
+  guildId: string;
+  meId: string;
+  canManage: boolean;
+  /** oyunun odası varsa oraya götür; yoksa undefined (düğme gizlenir) — web ile aynı */
+  onPlayGame?: (game: TournamentDto['game']) => (() => void) | undefined;
+}) {
   const [list, setList] = useState<TournamentDto[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const upsert = useCallback((t: TournamentDto) => {
     setList((prev) => {
@@ -93,7 +110,19 @@ export function TournamentsTab({ client, guildId, meId, canManage }: { client: D
   if (!t) {
     return (
       <ScrollView contentContainerStyle={{ padding: 12, gap: 8 }}>
-        <Text style={{ color: colors.textMuted, fontSize: 12 }}>Tek/çift eleme, lig ya da 4'lü masa. Yeni turnuvayı web veya masaüstünden oluştur.</Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12 }}>Tek/çift eleme, lig ya da 4'lü masa. Sonucu oyuncular bildirir; anlaşmazlıkta düzenleyici karar verir.</Text>
+        {canManage && !creating ? <Btn label="Yeni turnuva" primary onPress={() => setCreating(true)} /> : null}
+        {creating ? (
+          <CreateForm
+            onCancel={() => setCreating(false)}
+            onCreate={async (input) => {
+              const created = await client.createTournament(guildId, input);
+              upsert(created);
+              setCreating(false);
+              setOpenId(created.id);
+            }}
+          />
+        ) : null}
         {list === null ? <Text style={{ color: colors.textMuted }}>Yükleniyor…</Text> : null}
         {list?.length === 0 ? <Text style={{ color: colors.textMuted }}>Henüz turnuva yok.</Text> : null}
         {(list ?? []).map((x) => (
@@ -176,6 +205,9 @@ export function TournamentsTab({ client, guildId, meId, canManage }: { client: D
                     ? `${TOURNAMENT_GAME_LABEL[t.game]} oyun kanalında birlikte oynayın — sonuç kendiliğinden işlenir.`
                     : 'Oynadıktan sonra sonucu bildir.'}
             </Text>
+            {mine.status !== 'done' && onPlayGame?.(t.game) ? (
+              <Btn label="▶ Oyun odasına git" primary onPress={() => onPlayGame(t.game)?.()} />
+            ) : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               <Btn label="Ben kazandım" primary disabled={busy || rep === meId} onPress={() => run(() => client.reportTournamentMatch(t.id, mine.id, meId))} />
               {others.map((o) => (
@@ -250,5 +282,74 @@ export function TournamentsTab({ client, guildId, meId, canManage }: { client: D
         ))
       )}
     </ScrollView>
+  );
+}
+
+/** Oyun → seçilebilir biçimler (web `tournamentFormatsFor` ile aynı). 2 kişilik oyunlarda masa yok; okey yalnız masa. */
+function tournamentFormatsFor(game: TournamentGame): TournamentFormat[] {
+  if (game === 'okey') return ['table4'];
+  if (game === 'tavla' || game === 'billiards') return ['single', 'double', 'round_robin'];
+  return ['single', 'double', 'round_robin', 'table4'];
+}
+
+/** Yeni turnuva (web `TournamentsPanel` › CreateForm) */
+function CreateForm({
+  onCreate,
+  onCancel,
+}: {
+  onCreate: (i: {
+    name: string;
+    description: string | null;
+    game: TournamentGame;
+    format: TournamentFormat;
+    externalGameName: string | null;
+    maxPlayers: number;
+  }) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
+  const [game, setGame] = useState<TournamentGame>('tavla');
+  const [ext, setExt] = useState('');
+  const [format, setFormat] = useState<TournamentFormat>('single');
+  const [max, setMax] = useState(16);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<FormMsg>(null);
+  const formats = tournamentFormatsFor(game);
+  const fmt = formats.includes(format) ? format : formats[0]!;
+  const maxOptions = fmt === 'round_robin' ? [4, 6, 8, 10, TOURNAMENT_LIMITS.roundRobinMax] : [4, 8, 16, 32, 64];
+  const maxVal = maxOptions.includes(max) ? max : maxOptions[maxOptions.length - 1]!;
+  const ok = name.trim().length > 0 && (game !== 'external' || ext.trim().length > 0);
+  return (
+    <View style={{ padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.surfaceHigh, gap: 6 }}>
+      <Field value={name} onChangeText={setName} maxLength={TOURNAMENT_LIMITS.nameMax} placeholder="Turnuva adı" />
+      <Muted>Oyun</Muted>
+      <ChoiceRow options={TOURNAMENT_GAMES.map((g) => ({ value: g, label: TOURNAMENT_GAME_LABEL[g] }))} value={game} onChange={setGame} />
+      {game === 'external' ? <Field value={ext} onChangeText={setExt} maxLength={40} placeholder="Oyun adı (ör. COOMBIE, CS2)" /> : null}
+      <Muted>Biçim</Muted>
+      <ChoiceRow options={formats.map((f) => ({ value: f, label: TOURNAMENT_FORMAT_LABEL[f] }))} value={fmt} onChange={setFormat} />
+      <Muted>En fazla oyuncu</Muted>
+      <ChoiceRow options={maxOptions.map((n) => ({ value: n, label: String(n) }))} value={maxVal} onChange={setMax} />
+      {TOURNAMENT_AUTO_RESULT_GAMES.includes(game) ? (
+        <Muted>Oyuncular sunucunun {TOURNAMENT_GAME_LABEL[game]} oyun kanalında birlikte oynayınca sonuç kendiliğinden işlenir.</Muted>
+      ) : null}
+      <Field value={desc} onChangeText={setDesc} maxLength={TOURNAMENT_LIMITS.descMax} placeholder="Kurallar, ödül, zaman (isteğe bağlı)" multiline />
+      <Msg msg={msg} />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Btn
+          label={busy ? 'Oluşturuluyor…' : 'Oluştur'}
+          primary
+          disabled={busy || !ok}
+          onPress={() => {
+            setBusy(true);
+            setMsg(null);
+            void onCreate({ name: name.trim(), description: desc.trim() || null, game, format: fmt, externalGameName: game === 'external' ? ext.trim() : null, maxPlayers: maxVal })
+              .catch((x) => setMsg({ ok: false, text: x instanceof Error ? x.message : 'Oluşturulamadı' }))
+              .finally(() => setBusy(false));
+          }}
+        />
+        <Btn label="Vazgeç" onPress={onCancel} />
+      </View>
+    </View>
   );
 }
