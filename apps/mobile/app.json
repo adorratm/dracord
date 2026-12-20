@@ -40,7 +40,8 @@
         ],
         "NSPhotoLibraryUsageDescription": "Profil fotoğrafı, sunucu simgesi ve mesaj eki seçmek için fotoğraflarına erişilir.",
         "NSPhotoLibraryAddUsageDescription": "Paylaşılan görselleri fotoğraflarına kaydetmek için kullanılır.",
-        "NSLocalNetworkUsageDescription": "Sesli odalarda en iyi bağlantı yolunu bulmak için yerel ağ kullanılabilir."
+        "NSLocalNetworkUsageDescription": "Sesli odalarda en iyi bağlantı yolunu bulmak için yerel ağ kullanılabilir.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
