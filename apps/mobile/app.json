@@ -10,10 +10,10 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/REPLACE_AFTER_EAS_INIT",
+      "url": "https://u.expo.dev/f6df71a9-b0a4-4d74-a289-8771f331c58c",
       "fallbackToCacheTimeout": 0,
       "checkAutomatically": "ON_LOAD",
-      "enabled": false
+      "enabled": true
     },
     "platforms": [
       "ios",
@@ -154,11 +154,12 @@
     "extra": {
       "apiUrl": "https://api.dracord.com.tr",
       "eas": {
-        "projectId": "REPLACE_AFTER_EAS_INIT"
+        "projectId": "f6df71a9-b0a4-4d74-a289-8771f331c58c"
       },
       "router": {
         "origin": false
       }
-    }
+    },
+    "owner": "adorratm"
   }
 }
