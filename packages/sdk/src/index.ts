@@ -464,6 +464,20 @@ export class DracordClient {
     return this.request('/auth/2fa/setup', { method: 'DELETE' });
   }
 
+  /** Şifreyle giriş — yalnız sunucuda izin verilen demo/inceleme hesapları */
+  async loginWithPassword(email: string, password: string) {
+    return this.request('/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }) as Promise<{
+      accessToken: string;
+      refreshToken: string;
+      user: PublicUser;
+      requires2fa?: boolean;
+      challengeToken?: string;
+    }>;
+  }
+
   async loginWithApple(data: {
     idToken: string;
     email?: string;

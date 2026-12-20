@@ -227,6 +227,45 @@ export class AuthService {
     return { ok: true };
   }
 
+  /** başarısız şifre denemeleri (e-posta başına, bellekte) — kaba kuvvete karşı */
+  private readonly passwordFails = new Map<string, { count: number; until: number }>();
+
+  /**
+   * Şifreyle giriş — yalnız REVIEW_LOGIN_EMAILS (virgüllü) listesindeki hesaplar.
+   * App Store / Google Play inceleme ekibinin demo hesabı için; normal kullanıcılar OAuth/passkey kullanır.
+   */
+  async passwordLogin(
+    emailRaw: string,
+    password: string,
+  ): Promise<
+    | (AuthTokens & { user: User; requires2fa?: false })
+    | { requires2fa: true; challengeToken: string; user: User }
+  > {
+    const email = emailRaw.trim().toLowerCase();
+    const allowed = (this.config.get<string>('REVIEW_LOGIN_EMAILS') ?? '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const fail = () => new UnauthorizedException('E-posta ya da şifre hatalı');
+    if (!allowed.includes(email)) throw fail();
+
+    const now = Date.now();
+    const rec = this.passwordFails.get(email);
+    if (rec && rec.count >= 10 && rec.until > now) {
+      throw new UnauthorizedException('Çok fazla deneme — 15 dakika sonra tekrar dene');
+    }
+
+    const user = await this.em.findOne(User, { where: { email } });
+    const ok = Boolean(user?.passwordHash) && (await bcrypt.compare(password, user!.passwordHash!));
+    if (!user || !ok || user.disabledAt) {
+      const cur = rec && rec.until > now ? rec : { count: 0, until: now + 15 * 60_000 };
+      this.passwordFails.set(email, { count: cur.count + 1, until: cur.until });
+      throw fail();
+    }
+    this.passwordFails.delete(email);
+    return this.issueLoginOrChallenge(user);
+  }
+
   async devLogin(dto: DevLoginDto): Promise<
     | (AuthTokens & { user: User; requires2fa?: false })
     | { requires2fa: true; challengeToken: string; user: User }

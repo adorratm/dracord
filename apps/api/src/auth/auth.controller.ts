@@ -25,6 +25,7 @@ import { toPublicUser } from '@/common/user.mapper';
 import { AuthService } from './auth.service';
 import { AppleAuthDto } from '@/auth/dto/apple-auth.dto';
 import { DevLoginDto } from '@/auth/dto/dev-login.dto';
+import { PasswordLoginDto } from '@/auth/dto/password-login.dto';
 import { RefreshTokenDto } from '@/auth/dto/refresh-token.dto';
 import type { GoogleProfile } from '@/auth/strategies/google.strategy';
 import { GoogleAuthGuard } from '@/auth/guards/google-auth.guard';
@@ -204,6 +205,24 @@ export class AuthController {
     return {
       ...toPublicUser(row, { viewerId: user.sub }),
       isPlatformAdmin: true,
+    };
+  }
+
+  /** Mağaza inceleme / demo hesabı — yalnız REVIEW_LOGIN_EMAILS (bkz. AuthService.passwordLogin) */
+  @Post('password')
+  async passwordLogin(
+    @Body() dto: PasswordLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.passwordLogin(dto.email, dto.password);
+    if ('requires2fa' in result && result.requires2fa) {
+      return { requires2fa: true, challengeToken: result.challengeToken };
+    }
+    this.setRefreshCookie(res, result.refreshToken);
+    return {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: toPublicUser(result.user, { viewerId: result.user.id }),
     };
   }
 

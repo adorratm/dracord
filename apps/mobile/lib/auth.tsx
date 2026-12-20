@@ -43,6 +43,8 @@ type AuthCtx = {
   /** E6 — passkey (tarayıcıda doğrula, uygulamaya dön) */
   loginPasskey: () => Promise<void>;
   loginApple: () => Promise<void>;
+  /** Demo / mağaza inceleme hesabı — e-posta + şifre */
+  loginPassword: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   setSession: (tokens: AuthTokens, user: PublicUser) => Promise<void>;
   refreshUser: () => Promise<PublicUser | null>;
@@ -273,6 +275,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }, [client, setSession]);
 
+  const loginPassword = useCallback(
+    async (email: string, password: string) => {
+      const result = await client.loginWithPassword(email.trim(), password);
+      if (result.requires2fa) {
+        throw new Error('2FA gerekli — web üzerinden doğrula');
+      }
+      await setSession(
+        { accessToken: result.accessToken, refreshToken: result.refreshToken },
+        result.user,
+      );
+    },
+    [client, setSession],
+  );
+
   const refreshUser = useCallback(async () => {
     try {
       const me = await client.getMe();
@@ -343,6 +359,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginGoogle,
       loginPasskey,
       loginApple,
+      loginPassword,
       logout,
       setSession,
       refreshUser,
@@ -355,6 +372,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginGoogle,
       loginPasskey,
       loginApple,
+      loginPassword,
       logout,
       setSession,
       refreshUser,

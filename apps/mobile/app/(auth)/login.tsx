@@ -1,12 +1,15 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { colors } from '@dracord/app-theme';
 import { useAuth } from '../../lib/auth';
 import { Draco } from '../../components/Draco';
 
 export default function LoginScreen() {
-  const { user, loginGoogle, loginApple, loginPasskey } = useAuth();
+  const { user, loginGoogle, loginApple, loginPasskey, loginPassword } = useAuth();
+  const [pwOpen, setPwOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -146,6 +149,60 @@ export default function LoginScreen() {
           Apple ile giriş yap
         </Text>
       </Pressable>
+
+      {pwOpen ? (
+        <View style={{ width: '100%', maxWidth: 360, marginTop: 14, gap: 8 }}>
+          <TextInput
+            value={email}
+            onChangeText={setEmail}
+            placeholder="E-posta"
+            placeholderTextColor={colors.outline}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            textContentType="username"
+            autoComplete="email"
+            accessibilityLabel="E-posta"
+            style={{ height: 46, borderRadius: 12, paddingHorizontal: 12, backgroundColor: colors.surfaceHigh, color: colors.text }}
+          />
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            placeholder="Şifre"
+            placeholderTextColor={colors.outline}
+            secureTextEntry
+            textContentType="password"
+            autoComplete="password"
+            accessibilityLabel="Şifre"
+            style={{ height: 46, borderRadius: 12, paddingHorizontal: 12, backgroundColor: colors.surfaceHigh, color: colors.text }}
+          />
+          <Pressable
+            disabled={busy || !email.trim() || !password}
+            onPress={() => {
+              setBusy(true);
+              setError(null);
+              void loginPassword(email, password)
+                .then(() => router.replace('/(app)/guilds'))
+                .catch((e) => setError(e instanceof Error ? e.message : 'Giriş başarısız'))
+                .finally(() => setBusy(false));
+            }}
+            style={{
+              height: 48,
+              borderRadius: 14,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: colors.primary,
+              opacity: busy || !email.trim() || !password ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ color: colors.primaryOn, fontWeight: '700', fontSize: 15 }}>Giriş yap</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable onPress={() => setPwOpen(true)} style={{ marginTop: 14, padding: 6 }} accessibilityRole="button">
+          <Text style={{ color: colors.textMuted, fontSize: 13 }}>E-posta ve şifre ile giriş</Text>
+        </Pressable>
+      )}
 
       <Text
         style={{
