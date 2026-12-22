@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyLegalPage() {
   return (
-    <LegalShell title="Gizlilik Politikası" updated="2026-04-01">
+    <LegalShell title="Gizlilik Politikası" updated="2026-12-21">
       <p>
         Bu metin, Dracord (“Hizmet”) kapsamında kişisel verilerinizin nasıl toplandığını,
         işlendiğini ve korunduğunu açıklar. Hizmet’i kullanarak bu politikayı kabul etmiş
@@ -50,6 +50,12 @@ export default function PrivacyLegalPage() {
           jetonları, hata günlükleri, isteğe bağlı analitik (GA4 — IP anonimleştirme ile).
         </li>
         <li>
+          <strong>Mobil uygulama:</strong> mikrofon ve kamera yalnızca sesli/görüntülü
+          odalarda sen izin verdiğinde kullanılır; fotoğraflara yalnızca seçtiğin görselleri
+          paylaşmak için erişilir; bildirim gönderebilmek için cihaz bildirim jetonu saklanır.
+          Mobil uygulamada reklam, reklam kimliği veya konum verisi kullanılmaz.
+        </li>
+        <li>
           <strong>Tercihler:</strong> bildirim, gizlilik, görünüm ve erişilebilirlik
           ayarları.
         </li>
@@ -80,8 +86,10 @@ export default function PrivacyLegalPage() {
       <h2>6. Haklarınız</h2>
       <p>
         KVKK kapsamında bilme, düzeltme, silme, itiraz ve veri taşınabilirliği haklarınız
-        vardır. Ayarlar → Veri ve Gizlilik üzerinden birçok tercihi yönetebilir; silme
-        talepleri için <strong>info@dracord.com.tr</strong> adresine yazabilirsiniz.
+        vardır. Ayarlar → Veri ve Gizlilik üzerinden birçok tercihi yönetebilir, Ayarlar → Hesap
+        Durumu bölümünden hesabınızı silebilirsiniz (adımlar:{' '}
+        <a className="text-[#bd93f9] underline" href="/legal/account-deletion">Hesap Silme</a>
+        ). Diğer talepler için <strong>info@dracord.com.tr</strong> adresine yazabilirsiniz.
         Ayrıntılar için <a className="text-[#bd93f9] underline" href="/legal/kvkk">KVKK Aydınlatma Metni</a>.
       </p>
 

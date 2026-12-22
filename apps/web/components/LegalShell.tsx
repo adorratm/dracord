@@ -34,6 +34,12 @@ export function LegalShell({
           <Link href="/legal/community" className="hover:text-[#c4a8f0]">
             Topluluk
           </Link>
+          <Link href="/legal/support" className="hover:text-[#c4a8f0]">
+            Destek
+          </Link>
+          <Link href="/legal/account-deletion" className="hover:text-[#c4a8f0]">
+            Hesap Silme
+          </Link>
         </nav>
       </header>
       <article className="max-w-3xl mx-auto px-6 py-12 space-y-8">

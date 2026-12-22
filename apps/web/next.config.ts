@@ -16,6 +16,14 @@ const nextConfig: NextConfig = {
   },
   output: 'standalone',
   outputFileTracingRoot: path.join(__dirname, '../../'),
+  // Mağaza listelerinde kullanılan kısa Türkçe adresler
+  async redirects() {
+    return [
+      { source: '/gizlilik', destination: '/legal/privacy', permanent: true },
+      { source: '/destek', destination: '/legal/support', permanent: true },
+      { source: '/hesap-silme', destination: '/legal/account-deletion', permanent: true },
+    ];
+  },
   async rewrites() {
     return [
       { source: '/channels/@me', destination: '/channels/me' },
