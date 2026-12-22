@@ -78,7 +78,11 @@
     "ws@npm:~8.21.0": "8.23.4",
     "semver@npm:~7.7.3": "7.8.6",
     "minimatch@npm:^10.2.6": "11.0.19",
-    "minimatch@npm:11.0.9": "11.0.19"
+    "minimatch@npm:11.0.9": "11.0.19",
+    "plist": "5.2.2",
+    "axios": "1.22.0",
+    "domutils": "4.1.2",
+    "css-select": "7.0.0"
   },
   "engines": {
     "node": ">=26.15.1"
