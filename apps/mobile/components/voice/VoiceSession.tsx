@@ -285,10 +285,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const refreshPeers = useCallback(
     (room: Room) => {
-      const hasCam = (pubs: Iterable<{ source?: Track.Source; track?: unknown }>) =>
+      // Kamera: yayın var, track bağlı ve sessize alınmamış
+      const hasCam = (
+        pubs: Iterable<{ source?: Track.Source; track?: unknown; isMuted?: boolean }>,
+      ) =>
         Array.from(pubs).some(
-          (pub) => pub.source === Track.Source.Camera && pub.track != null,
+          (pub) => pub.source === Track.Source.Camera && pub.track != null && !pub.isMuted,
         );
+      // Yerel durum için LiveKit'in kendi bayrağı — track henüz bağlanmamışken butonu kapatmasın
+      const localCamOn = room.localParticipant.isCameraEnabled;
       const list: VoicePeer[] = Array.from(room.remoteParticipants.values()).map((p) => ({
         id: p.identity,
         name: p.name || p.identity,
@@ -304,11 +309,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           id: user.id,
           name: user.displayName || user.id,
           speaking: room.localParticipant.isSpeaking,
-          camera: hasCam(room.localParticipant.trackPublications.values()),
+          camera: localCamOn,
         });
       }
       setPeers(list);
-      setCamOn(hasCam(room.localParticipant.trackPublications.values()));
+      setCamOn(localCamOn);
     },
     [user?.id, user?.displayName],
   );
@@ -481,6 +486,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       room.on(RoomEvent.TrackUnsubscribed, () => refreshPeers(room));
       room.on(RoomEvent.LocalTrackPublished, () => refreshPeers(room));
       room.on(RoomEvent.LocalTrackUnpublished, () => refreshPeers(room));
+      // Kamera aç/kapat (mute) ve yayın değişiklikleri — kareler ve buton güncel kalsın
+      room.on(RoomEvent.TrackMuted, () => refreshPeers(room));
+      room.on(RoomEvent.TrackUnmuted, () => refreshPeers(room));
+      room.on(RoomEvent.TrackPublished, () => refreshPeers(room));
+      room.on(RoomEvent.TrackUnpublished, () => refreshPeers(room));
       room.on(RoomEvent.ActiveSpeakersChanged, () => refreshPeers(room));
       room.on(RoomEvent.Reconnecting, () => {
         setConnected(false);

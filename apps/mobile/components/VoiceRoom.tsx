@@ -15,6 +15,7 @@ import { primaryBtn, primaryBtnText } from '../lib/ui';
 import { useSoundboard } from '../lib/useSoundboard';
 import { GamesStrip, MobileGameFrame, useMobileGameSessions } from './GameRoom';
 import { ScreenShareViewer } from './voice/ScreenShareViewer';
+import { CameraGrid } from './voice/CameraGrid';
 import { CaptionsStrip } from './voice/CaptionsStrip';
 import { MahalleSheet } from './voice/MahalleSheet';
 import { useSpatialVoice } from '../lib/useSpatialVoice';
@@ -531,6 +532,7 @@ export function VoiceRoom({
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 12, paddingBottom: 8, gap: 6 }}
       >
+        {inThisChannel ? <CameraGrid selfId={user?.id} /> : null}
         {members.length === 0 ? (
           <Text style={{ color: colors.textMuted, textAlign: 'center', marginTop: 24 }}>
             Odada henüz kimse yok…
