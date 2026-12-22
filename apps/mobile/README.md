@@ -60,4 +60,6 @@ Not: mobil `react@19.2.3` (Expo SDK 57); masaüstü UI `react@19.3.0` — worksp
 ## EAS / mağaza
 
 - [`eas.json`](eas.json)
+- OTA: `main`'e her deploy sonrası `mobile-ota.yml` `production` kanalına yayınlar (elle: Actions › Mobile OTA update). `EXPO_TOKEN` repo secret'ı gerekir.
+- OTA yalnızca aynı `version`'daki kurulumlara gider. Native modül, izin veya plugin değişince `app.json` › `version` artırılmalı ve yeni mağaza derlemesi alınmalı.
 - ASO: [`store/aso-tr.md`](store/aso-tr.md), [`store/aso-en.md`](store/aso-en.md)

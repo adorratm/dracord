@@ -1,0 +1,65 @@
+name: Mobile OTA update
+
+# JS/asset değişikliklerini mağaza sürümü beklemeden telefonlara gönderir (EAS Update).
+# "Deploy production" bitince otomatik tetiklenir; elle de çalıştırılabilir.
+# Yalnızca aynı runtimeVersion'a (app.json › version) sahip kurulumlara ulaşır:
+# native modül / izin değiştiyse version'ı artırıp "Mobile store build" çalıştırın.
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: "Güncelleme notu (boşsa commit mesajı)"
+        type: string
+        default: ""
+
+concurrency:
+  group: mobile-ota
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check EXPO_TOKEN
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [[ -z "${EXPO_TOKEN:-}" ]]; then
+            echo "::error::EXPO_TOKEN secret yok — OTA yayınlanamaz"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.1'
+          cache: yarn
+          cache-dependency-path: yarn.lock
+
+      - name: Install
+        run: yarn install --immutable
+
+      # --environment: Expo SDK 55+ için zorunlu. Hata yutulmaz; iş kırmızı olur.
+      - name: Publish EAS Update (production)
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PUBLIC_API_URL: https://api.dracord.com.tr
+          INPUT_MESSAGE: ${{ inputs.message }}
+        run: |
+          set -euo pipefail
+          MESSAGE="${INPUT_MESSAGE:-$(git log -1 --format=%s)}"
+          npx --yes eas-cli@latest update \
+            --channel production \
+            --environment production \
+            --platform all \
+            --non-interactive \
+            --message "${MESSAGE} (${GITHUB_SHA::7})"
