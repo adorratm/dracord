@@ -38,8 +38,10 @@ export const DOWNLOADS: DownloadItem[] = [
     id: 'ios',
     label: 'App Store',
     icon: 'phone_iphone',
-    // App Store id yokken boş bırak — «Yakında»
-    href: downloadHref(process.env.NEXT_PUBLIC_DOWNLOAD_IOS),
+    href: downloadHref(
+      process.env.NEXT_PUBLIC_DOWNLOAD_IOS,
+      'https://apps.apple.com/tr/app/dracord/id6849969379',
+    ),
   },
   {
     id: 'windows',
