@@ -86,6 +86,7 @@ import { playUiTone } from '@/lib/sounds';
 import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dracord/sdk';
 import type { VoiceStatePayload, VoiceTakeoverPayload } from '@dracord/types';
 import { useAuth } from '../auth';
+import { watchMicSilence } from './mic-silence';
 
 const NOISE_ON_KEY = 'dracord.noise-cancellation';
 const trackCtxSet = new WeakSet<object>();
@@ -106,6 +107,10 @@ function saveNoiseOn(on: boolean): void {
 }
 
 type AudioDevice = { deviceId: string; label: string };
+
+const MIC_FAILED_MSG = 'Mikrofon açılamadı. Ayarlar › Ses bölümünden mikrofonunu kontrol et.';
+const MIC_SILENT_MSG =
+  'Mikrofonundan hiç ses gelmiyor, seni duymuyorlar. Ayarlar › Ses bölümünden doğru mikrofonu seç.';
 
 const NO_CAMERA_MSG =
   'Kamera bulunamadı. Bağlı bir webcam veya telefon kamerası olduğundan emin ol.';
@@ -330,6 +335,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const noiseCancellationRef = useRef(loadNoiseOn());
   /** A9 — RNNoise on the published mic (desktop has no DeepFilterNet bundle) */
   const rnnoiseRef = useRef<RnnoiseTrackProcessor | null>(null);
+  const stopMicWatchRef = useRef<(() => void) | null>(null);
   const afkSilenceRef = useRef(false);
   const mutedRef = useRef(false);
   const deafenedRef = useRef(false);
@@ -378,10 +384,36 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /**
+   * Ayarlarda seçili mikrofon / hoparlörü odaya uygula. Oda her katılışta sistem varsayılanıyla açılır.
+   * Seçili cihaz takılı değilse varsayılana düşer; seçim silinmez, cihaz geri gelince ona dönülür.
+   */
+  const applySavedDevices = useCallback(async (room: Room) => {
+    const { inputDeviceId, outputDeviceId } = audioSettingsRef.current;
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    for (const [kind, saved] of [
+      ['audioinput', inputDeviceId],
+      ['audiooutput', outputDeviceId],
+    ] as const) {
+      const present = Boolean(saved) && devices.some((d) => d.kind === kind && d.deviceId === saved);
+      const want = present ? saved : 'default';
+      if (!present && (room.getActiveDevice(kind) ?? 'default') === 'default') continue;
+      try {
+        await room.switchActiveDevice(kind, want);
+      } catch (err) {
+        console.warn('[voice] ses cihazı uygulanamadı', kind, err);
+        if (kind === 'audioinput') setStatus(MIC_FAILED_MSG);
+      }
+    }
+  }, []);
+
   const applyMic = useCallback(() => {
     const room = roomRef.current;
     if (!room) return;
-    void room.localParticipant.setMicrophoneEnabled(micShouldSend()).catch(() => undefined);
+    void room.localParticipant.setMicrophoneEnabled(micShouldSend()).catch((err) => {
+      console.warn('[voice] mikrofon açılamadı', err);
+      if (roomRef.current === room) setStatus(MIC_FAILED_MSG);
+    });
   }, [micShouldSend]);
   const pickerResolveRef = useRef<((sel: ScreenShareSelection | null) => void) | null>(
     null,
@@ -884,6 +916,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     ) => {
       const leavePresence = opts?.leavePresence !== false;
       intentionalLeaveRef.current = true;
+      stopMicWatchRef.current?.();
+      stopMicWatchRef.current = null;
       stopNsfwMonitor();
       clearScreenShareView();
       const room = roomRef.current;
@@ -1083,6 +1117,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       // Konuşma halkası — ekran track’ini yeniden bağlama (takılma / flicker)
       room.on(RoomEvent.ActiveSpeakersChanged, refreshPeers);
       room.on(RoomEvent.LocalTrackPublished, refresh);
+      // Mikrofon hiç ses vermiyorsa kullanıcı bunu bilmeden konuşuyor; izleyip uyar
+      room.on(RoomEvent.LocalAudioSilenceDetected, (pub) => {
+        const mic = pub.audioTrack;
+        if (roomRef.current !== room || pub.source !== Track.Source.Microphone || !(mic instanceof LocalAudioTrack)) return;
+        stopMicWatchRef.current?.();
+        stopMicWatchRef.current = watchMicSilence(mic.mediaStreamTrack, {
+          isMuted: () => mic.isMuted,
+          onSilent: () => setStatus(MIC_SILENT_MSG),
+          onSound: () => {
+            stopMicWatchRef.current = null;
+            setStatus((cur) => (cur === MIC_SILENT_MSG ? null : cur));
+          },
+        });
+      });
       room.on(RoomEvent.LocalTrackUnpublished, refresh);
 
       try {
@@ -1107,7 +1155,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         await room.localParticipant.setMicrophoneEnabled(micOn);
         if (micOn && !micShouldSend()) await room.localParticipant.setMicrophoneEnabled(false);
         rnnoiseRef.current = null; // a new room publishes a new track
-        void applyNoise();
+        void applyNoise().then(() => applySavedDevices(room));
         if (afkSilenceRef.current) {
           for (const el of attached.current) el.muted = true;
         }
@@ -1117,7 +1165,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         if (!opts?.keepOnFail) playUiTone('join');
         rejoinAttemptRef.current = 0;
-        setStatus(null);
         setConnected(true);
         refresh();
       } catch (e) {
@@ -1301,6 +1348,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Kulaklık takılıp çıkınca listeyi ve seçili cihazı yenile
+  useEffect(() => {
+    const onChange = () => {
+      void refreshAudioDevices();
+      const room = roomRef.current;
+      if (room && !screenSharingRef.current) void applySavedDevices(room);
+    };
+    navigator.mediaDevices?.addEventListener('devicechange', onChange);
+    return () => navigator.mediaDevices?.removeEventListener('devicechange', onChange);
+  }, [applySavedDevices, refreshAudioDevices]);
+
   const getParticipantVolume = useCallback((identity: string) => {
     return participantVolumesRef.current[identity] ?? 100;
   }, []);
@@ -1378,30 +1436,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async (deviceId: string) => {
       patchAudioSettings({ inputDeviceId: deviceId });
       const room = roomRef.current;
-      if (room && deviceId) {
-        try {
-          await room.switchActiveDevice('audioinput', deviceId);
-        } catch {
-          /* ignore */
-        }
+      if (room) {
+        setStatus(null);
+        await applySavedDevices(room);
       }
     },
-    [patchAudioSettings],
+    [applySavedDevices, patchAudioSettings],
   );
 
   const setOutputDevice = useCallback(
     async (deviceId: string) => {
       patchAudioSettings({ outputDeviceId: deviceId });
       const room = roomRef.current;
-      if (room && deviceId) {
-        try {
-          await room.switchActiveDevice('audiooutput', deviceId);
-        } catch {
-          /* ignore */
-        }
+      if (room) {
+        await applySavedDevices(room);
       }
     },
-    [patchAudioSettings],
+    [applySavedDevices, patchAudioSettings],
   );
 
   const setVideoDevice = useCallback(
