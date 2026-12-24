@@ -4,16 +4,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EntityManager, In } from 'typeorm';
-import type {
-  RoleBadgeKey,
-  RoleDto,
-  RoleProfileBgKey,
+import {
+  SocketEvents,
+  type GuildRolesUpdatePayload,
+  type RoleBadgeKey,
+  type RoleDto,
+  type RoleProfileBgKey,
 } from '@dracord/types';
 import { PlatformAdminService } from '@/auth/platform-admin.service';
 import { GuildPermissions } from '@/common/permissions';
 import { GuildsService } from '@/guilds/guilds.service';
 import { GuildMember } from '@/database/entities/guild-member.entity';
 import { GuildMemberRole } from '@/database/entities/guild-member-role.entity';
+import { SocketBroadcastService } from '@/gateway/socket-broadcast.service';
 import { Role } from '@/database/entities/role.entity';
 import { RolePermission } from '@/database/entities/role-permission.entity';
 
@@ -56,7 +59,16 @@ export class RolesService {
     private readonly em: EntityManager,
     private readonly guilds: GuildsService,
     private readonly platformAdmin: PlatformAdminService,
+    private readonly broadcast: SocketBroadcastService,
   ) {}
+
+  /** Açık istemciler yetkilerini hemen yenilesin (yoksa ancak yeniden girişte görünüyor) */
+  private notifyRolesChanged(guildId: string, userId: string | null) {
+    const payload: GuildRolesUpdatePayload = { guildId, userId };
+    this.broadcast.emitToGuild(guildId, SocketEvents.GUILD_ROLES_UPDATE, payload);
+    // Rolü değişen kişi sunucuyu henüz açmamış olsa da duysun
+    if (userId) this.broadcast.emitToUsers([userId], SocketEvents.GUILD_ROLES_UPDATE, payload);
+  }
 
   private toDto(r: Role): RoleDto {
     return {
@@ -132,6 +144,7 @@ export class RolesService {
       where: { id: role.id },
       relations: { permissions: true },
     });
+    this.notifyRolesChanged(guildId, null);
     return this.toDto(full!);
   }
 
@@ -188,6 +201,7 @@ export class RolesService {
       where: { id: role.id },
       relations: { permissions: true },
     });
+    this.notifyRolesChanged(guildId, null);
     return this.toDto(full!);
   }
 
@@ -199,6 +213,7 @@ export class RolesService {
       throw new BadRequestException('@everyone silinemez');
     }
     await this.em.remove(Role, role);
+    this.notifyRolesChanged(guildId, null);
     return { ok: true };
   }
 
@@ -244,6 +259,7 @@ export class RolesService {
         ),
       );
     }
+    this.notifyRolesChanged(guildId, targetUserId);
     return { ok: true, roleIds: withEveryone.map((r) => r.id) };
   }
 
@@ -273,6 +289,7 @@ export class RolesService {
         }),
       );
     }
+    this.notifyRolesChanged(guildId, targetUserId);
     return { ok: true };
   }
 
@@ -292,6 +309,7 @@ export class RolesService {
       guildMemberId: member.id,
       roleId,
     });
+    this.notifyRolesChanged(guildId, targetUserId);
     return { ok: true };
   }
 }

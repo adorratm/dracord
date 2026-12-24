@@ -2,7 +2,7 @@
 
 import { measureServerLatency, pageVisible, SERVER_LATENCY_INTERVAL_MS } from '@dracord/ui/server-latency';
 import type { VoiceParticipant } from '@dracord/ui';
-import { isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume } from '@dracord/ui/screen-share';
+import { isLeftShareAudio, isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume, setShareViewLeft } from '@dracord/ui/screen-share';
 import {
   gameVoiceLevel,
   onGameFrameChange,
@@ -355,7 +355,7 @@ function applyDeafen(room: Room, deafened: boolean) {
   room.remoteParticipants.forEach((p) => {
     p.audioTrackPublications.forEach((pub) => {
       try {
-        pub.setEnabled(!deafened);
+        pub.setEnabled(!deafened && !isLeftShareAudio(room, pub));
       } catch {
         // ignore
       }
@@ -398,6 +398,7 @@ function ensureRemoteAudioReceiving(room: Room, deafened: boolean) {
   }
   room.remoteParticipants.forEach((p) => {
     p.audioTrackPublications.forEach((pub) => {
+      if (isLeftShareAudio(room, pub)) return;
       try {
         if (!pub.isEnabled) pub.setEnabled(true);
       } catch {
@@ -1302,6 +1303,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const applyScreenShareView = useCallback(
     (room: Room) => {
       const shares = listScreenShares(room);
+      setShareViewLeft(room, screenShareViewPausedRef.current && shares.length > 0);
       setAvailableScreenShares(shares);
       setScreenSharing(shares.some((s) => s.isLocal));
 

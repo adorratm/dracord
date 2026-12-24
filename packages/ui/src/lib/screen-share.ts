@@ -5,6 +5,7 @@ import {
   VideoQuality,
   type RemoteParticipant,
   type RemoteTrackPublication,
+  type Room,
   type Track as LkTrack,
   type VideoPreset,
 } from 'livekit-client';
@@ -83,6 +84,24 @@ export function setRemoteSourceVolume(
     // Mahalle: mikrofon sesi mesafeye göre kısılır (ekran paylaşım sesi etkilenmez)
     track.setVolume(source === Track.Source.Microphone ? level * spatialGainFor(participant.identity) : level);
   }
+}
+
+/** İzleyicinin ekran paylaşımını izlemekten çıktığı odalar */
+const shareViewLeft = new WeakSet<Room>();
+
+/** İzlemekten çıkınca yayının sesi de sussun; sunucu sesi göndermeyi keser. Yeni gelen izler için tekrar çağrılabilir. */
+export function setShareViewLeft(room: Room, left: boolean): void {
+  if (left) shareViewLeft.add(room);
+  else shareViewLeft.delete(room);
+  for (const p of room.remoteParticipants.values()) {
+    const pub = p.getTrackPublication(Track.Source.ScreenShareAudio) as RemoteTrackPublication | undefined;
+    if (pub && pub.isEnabled === left) pub.setEnabled(!left);
+  }
+}
+
+/** Bu ses izi, izlenmeyen bir paylaşıma ait olduğu için mi kapalı? (Ses onarımı bunu geri açmamalı) */
+export function isLeftShareAudio(room: Room, pub: { source: Track.Source }): boolean {
+  return pub.source === Track.Source.ScreenShareAudio && shareViewLeft.has(room);
 }
 
 export function listenLevel(outputVolume: number, personalPct: number): number {

@@ -73,7 +73,7 @@ import { NotificationBell } from '../views/NotificationBell';
 import { UpdateBanner } from '../components/UpdateBanner';
 import { ClipEditorHost } from '../components/ClipEditor';
 import { StandaloneClipChip } from '../components/StandaloneClipChip';
-import { AccountDeletionBanner, ChannelExtrasSettings, GuildOnboardingModal, VoiceSummonPrompt } from '@dracord/ui';
+import { useGuildRolesVersion, AccountDeletionBanner, ChannelExtrasSettings, GuildOnboardingModal, VoiceSummonPrompt } from '@dracord/ui';
 
 // Ağır görünümler ayrı parçada (açılış süresi / bundle diyeti) — ilk açılışta yüklenir
 const ActivityPanelLazy = lazy(() => import('../views/ActivityPanel').then((m) => ({ default: m.ActivityPanel })));
@@ -399,6 +399,8 @@ export function Shell() {
       .catch(() => undefined);
   }, [client, user?.id]);
 
+  const rolesVersion = useGuildRolesVersion(client, activeGuildId, user?.id);
+
   useEffect(() => {
     if (!activeGuildId) {
       setChannels([]);
@@ -409,6 +411,14 @@ export function Shell() {
     reloadChannels(activeGuildId);
     void client.getGuildMembers(activeGuildId).then(setMembers).catch(() => setMembers([]));
   }, [client, activeGuildId, reloadChannels]);
+
+  // Rol / yetki değişti: üyelerin rolleri ve görünen kanallar
+  useEffect(() => {
+    if (!activeGuildId || !rolesVersion) return;
+    reloadChannels(activeGuildId);
+    void client.getGuildMembers(activeGuildId).then(setMembers).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız rol değişince
+  }, [rolesVersion]);
 
   useEffect(() => {
     if (!activeGuildId || !user) return;
@@ -435,7 +445,7 @@ export function Shell() {
         god || p.owner || set.has('MODERATE_MEMBERS') || set.has('ADMINISTRATOR'),
       );
     });
-  }, [activeGuildId, client, user]);
+  }, [activeGuildId, client, user, rolesVersion]);
 
   useEffect(() => {
     if (!user) return;

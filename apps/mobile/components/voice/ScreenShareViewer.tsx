@@ -44,6 +44,13 @@ export function ScreenShareViewer({
   const [state, setState] = useState<RemoteControlStatePayload | null>(null);
   const [full, setFull] = useState(false);
   const [kb, setKb] = useState(false);
+  /** Kullanıcı izlemekten çıktı — odada kalır, istediğinde geri döner */
+  const [left, setLeft] = useState(false);
+  const { setScreenShareAudio, peers } = voice;
+  // peers: yayın sesi sonradan gelirse de kapansın
+  useEffect(() => {
+    setScreenShareAudio(sharerId, !left);
+  }, [left, peers, setScreenShareAudio, sharerId]);
 
   useEffect(() => {
     setState(null);
@@ -84,6 +91,26 @@ export function ScreenShareViewer({
       client.sendRemoteControlInput({ guildId, channelId, sharerId, type: 'key', keyAction, key, code });
     }
   };
+
+  const leaveView = () => {
+    if (controlling || pendingMine) toggleControl();
+    setFull(false);
+    setLeft(true);
+  };
+
+  if (left) {
+    return (
+      <View style={{ margin: 12, padding: 12, borderRadius: 12, backgroundColor: colors.surfaceHigh, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name="present_to_all" size={16} color={colors.primary} />
+        <Text style={{ color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+          {sharerName} ekran paylaşıyor
+        </Text>
+        <Pressable onPress={() => setLeft(false)} hitSlop={8} accessibilityRole="button">
+          <Text style={{ color: colors.primary, fontWeight: '700' }}>İzle</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (!share) {
     return (
@@ -142,6 +169,9 @@ export function ScreenShareViewer({
       ) : null}
       <Pressable onPress={() => setFull((v) => !v)} hitSlop={8} accessibilityLabel={full ? 'Küçült' : 'Tam ekran'}>
         <Icon name={full ? 'fullscreen_exit' : 'fullscreen'} size={22} color={colors.text} />
+      </Pressable>
+      <Pressable onPress={leaveView} hitSlop={8} accessibilityRole="button" accessibilityLabel="İzlemekten çık">
+        <Icon name="close" size={22} color={colors.text} />
       </Pressable>
     </View>
   );

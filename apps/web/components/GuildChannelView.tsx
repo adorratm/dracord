@@ -89,7 +89,7 @@ import { PinnedMessageBar } from '@/components/PinnedMessageBar';
 import dynamic from 'next/dynamic';
 import { GuildEventsModal } from '@/components/GuildEventsModal';
 import { useImageModeration } from '@/lib/use-image-moderation';
-import { AnnouncementFollowButton, ChannelExtrasSettings, MediaGalleryModal, GuildOnboardingModal, buildSidebarCategories, useRemoteControl, type RcRoomLike } from '@dracord/ui';
+import { AnnouncementFollowButton, ChannelExtrasSettings, MediaGalleryModal, GuildOnboardingModal, buildSidebarCategories, useFriendIds, useGuildRolesVersion, useRemoteControl, type RcRoomLike } from '@dracord/ui';
 
 // Oyun/etkinlik görünümü (three.js vb.) ayrı parçada — kanal sayfası daha hızlı açılır
 const ActivityChannelView = dynamic(
@@ -472,6 +472,8 @@ export function GuildChannelView({
     setMembersOpen(false);
   }, [guildId, channelId]);
 
+  const rolesVersion = useGuildRolesVersion(client, guildId, user?.id);
+
   useEffect(() => {
     if (!guildId || !user) return;
     void client
@@ -498,7 +500,7 @@ export function GuildChannelView({
       .listGuildRoles(guildId)
       .then(setGuildRoles)
       .catch(() => setGuildRoles([]));
-  }, [client, guildId, user]);
+  }, [client, guildId, user, rolesVersion]);
 
   // Canlı presence: sayfa geçişlerinde stale OFFLINE kalmasın
   useEffect(() => {
@@ -740,7 +742,7 @@ export function GuildChannelView({
         setCanBanMembers(false);
         setCanModerateMembers(false);
       });
-  }, [client, guildId, user]);
+  }, [client, guildId, user, rolesVersion]);
 
   useEffect(() => {
     rememberChannel(guildId, channelId);
@@ -1767,11 +1769,13 @@ export function GuildChannelView({
     [user, client],
   );
 
+  const [friendIds, setFriendIds] = useFriendIds(client, user?.id, profileUser?.id);
   const sendFriendRequest = useCallback(
     async (targetUserId: string) => {
       if (!user || targetUserId === user.id) return;
       try {
         await client.sendFriendRequest(targetUserId);
+        setFriendIds((prev) => new Set([...prev, targetUserId]));
         setDmError(null);
       } catch (err) {
         setDmError(err instanceof Error ? err.message : 'İstek gönderilemedi');
@@ -2329,11 +2333,13 @@ export function GuildChannelView({
               label: 'Mesaj gönder',
               onSelect: () => void openMemberDm(m.id, isBot),
             });
-            actions.push({
-              id: 'friend',
-              label: 'Arkadaşlık isteği gönder',
-              onSelect: () => void sendFriendRequest(m.id),
-            });
+            if (!friendIds.has(m.id)) {
+              actions.push({
+                id: 'friend',
+                label: 'Arkadaşlık isteği gönder',
+                onSelect: () => void sendFriendRequest(m.id),
+              });
+            }
             actions.push({
               id: 'block',
               label: 'Kullanıcıyı engelle',
@@ -2457,6 +2463,7 @@ export function GuildChannelView({
     denyFromVoice,
     allowFromVoice,
     blockMember,
+    friendIds,
     sendFriendRequest,
     toggleMemberRole,
     disconnectFromVoice,
@@ -5321,11 +5328,15 @@ export function GuildChannelView({
                         onClick: () =>
                           void openMemberDm(profileUser.id, Boolean(profileUser.isBot)),
                       },
-                      {
-                        id: 'friend',
-                        label: 'Arkadaşlık isteği gönder',
-                        onClick: () => void sendFriendRequest(profileUser.id),
-                      },
+                      ...(friendIds.has(profileUser.id)
+                        ? []
+                        : [
+                            {
+                              id: 'friend',
+                              label: 'Arkadaşlık isteği gönder',
+                              onClick: () => void sendFriendRequest(profileUser.id),
+                            },
+                          ]),
                       {
                         id: 'block',
                         label: 'Engelle',

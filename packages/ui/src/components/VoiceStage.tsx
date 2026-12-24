@@ -196,9 +196,9 @@ export function VoiceStage({
   screenSharing,
   screenShare,
   screenShares = [],
-  screenShareViewPaused: _screenShareViewPaused = false,
-  onPauseScreenShareView: _onPauseScreenShareView,
-  onResumeScreenShareView: _onResumeScreenShareView,
+  screenShareViewPaused = false,
+  onPauseScreenShareView,
+  onResumeScreenShareView,
   screenShareViewQuality,
   screenShareViewQualityOptions = [],
   onScreenShareViewQualityChange,
@@ -365,6 +365,18 @@ export function VoiceStage({
       ]
     : [];
 
+  const focusShare = (identity: string) => {
+    onFocusScreenShare?.(identity);
+    if (screenShareViewPaused) onResumeScreenShareView?.();
+  };
+  const leaveShareView = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    // Kontrol eden kişi görmediği ekrana tıklamasın
+    if (remoteControl?.isController) onStopRemoteControl?.();
+    onPauseScreenShareView?.();
+  };
+  const leftShares = screenShareViewPaused ? screenShares.filter((s) => !s.isLocal) : [];
+
   const showChat = Boolean(chatDrawerOpen && chatPanel);
   const showParts = Boolean(participantsDrawerOpen && participantsPanel);
 
@@ -530,7 +542,7 @@ export function VoiceStage({
                             <button
                               key={s.identity}
                               type="button"
-                              onClick={() => onFocusScreenShare?.(s.identity)}
+                              onClick={() => focusShare(s.identity)}
                               className={cn(
                                 'px-space-sm py-1 rounded-lg font-label-sm truncate max-w-[10rem] transition-colors',
                                 active
@@ -770,6 +782,18 @@ export function VoiceStage({
                         inCinema && !cinemaChrome && 'opacity-0 pointer-events-none',
                       )}
                     >
+                      {!screenShare.isLocal && onPauseScreenShareView && (
+                        <button
+                          type="button"
+                          onClick={leaveShareView}
+                          className="h-9 rounded-lg px-2.5 bg-black/60 hover:bg-error hover:text-on-error text-white flex items-center justify-center gap-1 transition-colors"
+                          aria-label="İzlemekten çık"
+                          title="İzlemekten çık — görüntü ve yayın sesi kapanır, odada kalırsın"
+                        >
+                          <span className="material-symbols-outlined text-[20px]">close</span>
+                          <span className="hidden sm:inline font-label-sm text-[12px]">İzlemekten çık</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -863,6 +887,25 @@ export function VoiceStage({
                   </div>
                 ) : null}
 
+                {!screenShare && leftShares.length > 0 && onResumeScreenShareView && (
+                  <div className="shrink-0 flex flex-wrap items-center gap-2 rounded-xl border border-surface-container-high bg-surface-container-low px-space-md py-2">
+                    <span className="material-symbols-outlined text-[20px] text-primary-container">present_to_all</span>
+                    <span className="flex-1 min-w-0 truncate font-body-sm text-on-surface-variant">
+                      {leftShares.map((s) => s.displayName).join(', ')} ekran paylaşıyor
+                    </span>
+                    {leftShares.map((s) => (
+                      <button
+                        key={s.identity}
+                        type="button"
+                        onClick={() => focusShare(s.identity)}
+                        className="h-8 max-w-[14rem] truncate rounded-lg bg-primary-container px-3 font-label-sm text-on-primary-container"
+                      >
+                        {leftShares.length > 1 ? `${s.displayName}: izle` : 'İzle'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {!inCinema && (
                 <div
                   className={cn(
@@ -888,7 +931,7 @@ export function VoiceStage({
                         role={canFocusShare || canFocusCam ? 'button' : undefined}
                         tabIndex={canFocusShare || canFocusCam ? 0 : undefined}
                         onClick={() => {
-                          if (canFocusShare) onFocusScreenShare?.(p.id);
+                          if (canFocusShare) focusShare(p.id);
                           else if (canFocusCam) setPinnedCameraId(p.id);
                         }}
                         onKeyDown={
@@ -896,7 +939,7 @@ export function VoiceStage({
                             ? (e) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
-                                  if (canFocusShare) onFocusScreenShare?.(p.id);
+                                  if (canFocusShare) focusShare(p.id);
                                   else if (canFocusCam) setPinnedCameraId(p.id);
                                 }
                               }

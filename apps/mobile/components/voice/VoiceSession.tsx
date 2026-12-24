@@ -139,6 +139,8 @@ type VoiceSessionApi = {
   getScreenShareTrack: (
     identity: string,
   ) => { track: RemoteTrack; width: number; height: number } | null;
+  /** İzlemekten çıkınca yayının sesini de kapat */
+  setScreenShareAudio: (identity: string, on: boolean) => void;
   /** D3 Mahalle — dinleyici olarak kişi başı ses kazancı (0..1); null = herkes tam ses */
   setSpatialGains: (gains: Map<string, number> | null) => void;
 };
@@ -839,6 +841,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     return { track, width: dims?.width || 1920, height: dims?.height || 1080 };
   }, []);
 
+  const setScreenShareAudio = useCallback((identity: string, on: boolean) => {
+    const pub = roomRef.current?.remoteParticipants
+      .get(identity)
+      ?.getTrackPublication(Track.Source.ScreenShareAudio);
+    if (pub && pub.isEnabled !== on) (pub as RemoteTrackPublication).setEnabled(on);
+  }, []);
+
   // Bildirim / ada butonları
   useEffect(() => {
     return setupVoiceCallServiceListeners({
@@ -1121,6 +1130,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       getCameraTrack,
       getScreenShareTrack,
+      setScreenShareAudio,
     }),
     [
       pushToTalk,
@@ -1151,6 +1161,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       getCameraTrack,
       getScreenShareTrack,
+      setScreenShareAudio,
       setSpatialGains,
     ],
   );

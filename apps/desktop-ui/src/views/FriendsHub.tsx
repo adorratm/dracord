@@ -290,14 +290,18 @@ export function FriendsHubView({
                   <span className="flex-1 font-body-sm text-on-surface truncate min-w-0">
                     {u.displayName} <span className="text-outline">@{u.username}</span>
                   </span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="shrink-0 h-8 px-2.5 rounded-lg bg-primary-container text-on-primary-container font-label-sm disabled:opacity-50"
-                    onClick={() => void sendRequest(u.id)}
-                  >
-                    İstek
-                  </button>
+                  {friends.some((f) => f.id === u.id) ? (
+                    <span className="shrink-0 px-2 font-label-sm text-outline">Arkadaşın</span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="shrink-0 h-8 px-2.5 rounded-lg bg-primary-container text-on-primary-container font-label-sm disabled:opacity-50"
+                      onClick={() => void sendRequest(u.id)}
+                    >
+                      İstek
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busy}

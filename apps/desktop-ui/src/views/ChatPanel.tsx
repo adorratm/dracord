@@ -28,6 +28,8 @@ import {
   useScheduledMessages,
   CatchupButton,
   type E2eeDmController,
+  useFriendIds,
+  useGuildRolesVersion,
 } from '@dracord/ui';
 import { MusicPlayerBar } from '@/components/MusicPlayerBar';
 import { DracoEmpty } from '../components/Draco';
@@ -148,7 +150,6 @@ export function ChatPanel({
   const [pinsOpen, setPinsOpen] = useState(false);
   const [canManageMessages, setCanManageMessages] = useState(isDm);
   const [profileUser, setProfileUser] = useState<PublicUser | null>(null);
-  const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
   const [forwardTarget, setForwardTarget] = useState<{
     id: string;
     contentPreview: string;
@@ -330,6 +331,7 @@ export function ChatPanel({
     );
   }, []);
 
+  const rolesVersion = useGuildRolesVersion(client, guildId, user?.id);
   useEffect(() => {
     if (!guildId || !user) {
       setCanManageMessages(true);
@@ -342,14 +344,9 @@ export function ChatPanel({
         god || p.owner || set.has('MANAGE_MESSAGES') || set.has('ADMINISTRATOR'),
       );
     });
-  }, [guildId, client, user]);
+  }, [guildId, client, user, rolesVersion]);
 
-  useEffect(() => {
-    void client
-      .getFriends()
-      .then((list) => setFriendIds(new Set(list.map((f) => f.id))))
-      .catch(() => undefined);
-  }, [client, user?.id]);
+  const [friendIds, setFriendIds] = useFriendIds(client, user?.id, profileUser?.id);
 
   const openAuthorProfile = useCallback(
     (author: PublicUser) => {

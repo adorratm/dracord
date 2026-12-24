@@ -346,3 +346,5 @@ export { Draco, DracoEmpty, type DracoMood, type DracoProps, type DracoEmptyProp
 export { AppTour, type AppTourProps } from './components/AppTour';
 export { GuildEventsModal, type GuildEventsClient } from './components/GuildEventsModal';
 export { NotificationBell, type NotificationBellProps, type NotificationBellClient } from './components/NotificationBell';
+export { useFriendIds } from './lib/use-friend-ids';
+export { useGuildRolesVersion } from './lib/use-guild-roles-version';

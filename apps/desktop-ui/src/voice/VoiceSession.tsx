@@ -74,7 +74,9 @@ import {
   listenLevel,
   screenShareErrorMessage,
   screenShareSimulcastLayersForHeight,
+  isLeftShareAudio,
   setRemoteSourceVolume,
+  setShareViewLeft,
   type ActiveScreenShare,
 } from '@dracord/ui/screen-share';
 import {
@@ -87,6 +89,10 @@ import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dra
 import type { VoiceStatePayload, VoiceTakeoverPayload } from '@dracord/types';
 import { useAuth } from '../auth';
 import { watchMicSilence } from './mic-silence';
+import { applyVoiceClarity } from './voice-clarity';
+
+/** Gelen sesi denetleme aralığı (ms) */
+const REMOTE_AUDIO_CHECK_MS = 8_000;
 
 const NOISE_ON_KEY = 'dracord.noise-cancellation';
 const trackCtxSet = new WeakSet<object>();
@@ -336,7 +342,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   /** A9 — RNNoise on the published mic (desktop has no DeepFilterNet bundle) */
   const rnnoiseRef = useRef<RnnoiseTrackProcessor | null>(null);
   const stopMicWatchRef = useRef<(() => void) | null>(null);
+  /** Netleştirme düğümleri: ses elemanı → bırakma */
+  const clarityRef = useRef(new Map<HTMLMediaElement, () => void>());
   const afkSilenceRef = useRef(false);
+  /** AFK sessizliğinden önceki mikrofon / kulaklık durumu */
+  const beforeAfkRef = useRef({ muted: false, deafened: false });
   const mutedRef = useRef(false);
   const deafenedRef = useRef(false);
   const voiceChannelTypeRef = useRef<string | null>(null);
@@ -588,6 +598,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const applyScreenShareView = useCallback(
     (room: Room) => {
       const shares = listScreenShares(room);
+      setShareViewLeft(room, viewPausedRef.current && shares.length > 0);
       setScreenShares(shares);
       const localSharing = shares.some((s) => s.isLocal);
       setScreenSharing(localSharing);
@@ -928,6 +939,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         el.remove();
       }
       attached.current = [];
+      for (const release of clarityRef.current.values()) release();
+      clarityRef.current.clear();
       for (const [identity, track] of cameraTracksRef.current) {
         const el = cameraEls.current.get(identity);
         if (el) {
@@ -970,6 +983,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       knownPeersRef.current.clear();
       intentionalLeaveRef.current = false;
       if (leavePresence) {
+        // AFK kanalından çıkış: kulaklık / mikrofon kapalı kalmasın (yeni odada kimse duyulmuyordu)
+        if (afkSilenceRef.current) {
+          const before = beforeAfkRef.current;
+          mutedRef.current = before.muted;
+          deafenedRef.current = before.deafened;
+          setMutedState(before.muted);
+          setDeafenedState(before.deafened);
+        }
         afkSilenceRef.current = false;
         voiceChannelTypeRef.current = null;
         setVoiceChannelType(null);
@@ -1054,6 +1075,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setStatus(null);
       knownPeersRef.current.clear();
 
+      const audioElements = new Map<RemoteTrack, HTMLMediaElement>();
       const attachRemote = (
         track: RemoteTrack,
         pub: RemoteTrackPublication,
@@ -1065,6 +1087,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           el.dataset.source = String(pub.source);
           document.body.appendChild(el);
           attached.current.push(el);
+          audioElements.set(track, el);
           if (deafenedRef.current || afkSilenceRef.current) el.muted = true;
           if (pub.source === Track.Source.ScreenShareAudio) {
             const sharePct = screenShareVolumesRef.current[participant.identity] ?? 100;
@@ -1075,7 +1098,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             } catch {
               /* ignore */
             }
+          } else if (participant.identity !== DRACORD_BOT_USER_ID) {
+            clarityRef.current.set(el, applyVoiceClarity(el, track.mediaStreamTrack));
           }
+        }
+        refresh();
+      };
+      const detachRemote = (track: RemoteTrack) => {
+        // LiveKit bu olaydan önce iz–eleman bağını siler; elemanı kendi kaydımızdan bul
+        const el = audioElements.get(track);
+        if (el) {
+          audioElements.delete(track);
+          clarityRef.current.get(el)?.();
+          clarityRef.current.delete(el);
+          attached.current = attached.current.filter((x) => x !== el);
+          el.srcObject = null;
+          el.remove();
         }
         refresh();
       };
@@ -1097,7 +1135,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         refresh();
       });
       room.on(RoomEvent.TrackSubscribed, attachRemote);
-      room.on(RoomEvent.TrackUnsubscribed, refresh);
+      room.on(RoomEvent.TrackUnsubscribed, detachRemote);
       // Bağlantı dayanıklılığı: LiveKit kendi denemesinde durum göster; tamamen koparsa (uyku, ağ değişimi)
       // aynı kanala geri dön
       room.on(RoomEvent.Reconnecting, () => {
@@ -1347,6 +1385,26 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
   }, []);
+
+  // Hayalet sessizlik onarımı: abone olunmamış, kapatılmış ya da duraklamış gelen sesi geri aç
+  useEffect(() => {
+    if (!connected) return;
+    const t = window.setInterval(() => {
+      const room = roomRef.current;
+      if (!room) return;
+      for (const p of room.remoteParticipants.values()) {
+        for (const pub of p.audioTrackPublications.values()) {
+          if (isLeftShareAudio(room, pub)) continue;
+          if (!pub.isDesired) pub.setSubscribed(true);
+          if (!pub.isEnabled) pub.setEnabled(true);
+        }
+      }
+      for (const el of attached.current) {
+        if (el.paused && el.srcObject) void el.play().catch(() => undefined);
+      }
+    }, REMOTE_AUDIO_CHECK_MS);
+    return () => window.clearInterval(t);
+  }, [connected]);
 
   // Kulaklık takılıp çıkınca listeyi ve seçili cihazı yenile
   useEffect(() => {
@@ -1621,6 +1679,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           setMuted(false);
         })();
         return;
+      }
+      if (!afkSilenceRef.current) {
+        beforeAfkRef.current = { muted: mutedRef.current, deafened: deafenedRef.current };
       }
       afkSilenceRef.current = true;
       for (const el of attached.current) el.muted = true;

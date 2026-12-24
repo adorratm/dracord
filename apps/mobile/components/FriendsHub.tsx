@@ -122,6 +122,9 @@ export function FriendsHub({
               <UserRow
                 user={u}
                 actions={
+                  friends.some((f) => f.id === u.id) ? (
+                    <Text style={{ color: colors.textMuted, fontSize: 13 }}>Arkadaşın</Text>
+                  ) : (
                   <Pressable
                     style={{ ...primaryBtn, height: 36, paddingHorizontal: 12 }}
                     onPress={() => {
@@ -138,6 +141,7 @@ export function FriendsHub({
                   >
                     <Text style={{ ...primaryBtnText, fontSize: 13 }}>İstek gönder</Text>
                   </Pressable>
+                  )
                 }
               />
             )}

@@ -2630,6 +2630,17 @@ export class DracordClient {
     return () => sock.off(SocketEvents.VOICE_SUMMON, handler);
   }
 
+  /** Sunucuda rol / yetki değişti */
+  onGuildRolesUpdate(
+    handler: (p: import('@dracord/types').GuildRolesUpdatePayload) => void,
+  ): () => void {
+    const sock = this.connectSocket();
+    sock.on(SocketEvents.GUILD_ROLES_UPDATE, handler);
+    return () => {
+      sock.off(SocketEvents.GUILD_ROLES_UPDATE, handler);
+    };
+  }
+
   /** C5 — takım arama ilanı canlı güncellemesi */
   onLfgUpdate(handler: (l: import('@dracord/types').LfgListingDto) => void): () => void {
     const sock = this.socket;

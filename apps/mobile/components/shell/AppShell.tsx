@@ -460,6 +460,26 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     void refreshMembers();
   }, [client, guildId, mode, refreshMembers]);
 
+  // Rol / yetki değişince hemen yenile
+  useEffect(() => {
+    if (!guildId || !user?.id) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = client.onGuildRolesUpdate((p) => {
+      if (p.guildId !== guildId || timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        void client.getGuildPermissions(guildId).then(setGuildPermissions).catch(() => undefined);
+        void client.listGuildRoles(guildId).then(setGuildRoles).catch(() => undefined);
+        void client.getGuildChannels(guildId).then(setChannels).catch(() => undefined);
+        void refreshMembers();
+      }, 250);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [client, guildId, user?.id, refreshMembers]);
+
   const findMemberVoiceChannelId = useCallback(
     (userId: string, preferred?: string | null) => {
       if (preferred) return preferred;
@@ -472,6 +492,21 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     },
     [channels, voice?.voiceChannelId],
   );
+
+  /** Zaten arkadaş olana "istek gönder" gösterme */
+  const [friendIds, setFriendIds] = useState<Set<string>>(() => new Set());
+  const reloadFriendIds = useCallback(() => {
+    void client
+      .getFriends()
+      .then((list) => setFriendIds(new Set(list.map((f) => f.id))))
+      .catch(() => undefined);
+  }, [client]);
+  useEffect(() => {
+    if (!user?.id) return;
+    reloadFriendIds();
+    const t = setInterval(reloadFriendIds, 60_000);
+    return () => clearInterval(t);
+  }, [user?.id, reloadFriendIds]);
 
   const buildMemberActions = useCallback(
     (target: PublicUser, opts?: { voiceChannelId?: string | null; joinedAt?: string | null }) => {
@@ -544,19 +579,21 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               );
           },
         });
-        actions.push({
-          id: 'friend',
-          icon: 'person_add',
-          label: 'Arkadaşlık isteği gönder',
-          onSelect: () => {
-            void client
-              .sendFriendRequest(target.id)
-              .then(() => noticeDialog('İstek gönderildi', `@${target.username}`))
-              .catch((e) =>
-                noticeDialog('Hata', e instanceof Error ? e.message : 'İstek gönderilemedi'),
-              );
-          },
-        });
+        if (!friendIds.has(target.id)) {
+          actions.push({
+            id: 'friend',
+            icon: 'person_add',
+            label: 'Arkadaşlık isteği gönder',
+            onSelect: () => {
+              void client
+                .sendFriendRequest(target.id)
+                .then(() => noticeDialog('İstek gönderildi', `@${target.username}`))
+                .catch((e) =>
+                  noticeDialog('Hata', e instanceof Error ? e.message : 'İstek gönderilemedi'),
+                );
+            },
+          });
+        }
         actions.push({
           id: 'block',
           icon: 'block',
@@ -779,6 +816,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       channels,
       voice?.voiceChannelId,
       guildRoles,
+      friendIds,
     ],
   );
 

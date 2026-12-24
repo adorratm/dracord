@@ -897,6 +897,8 @@ export const SocketEvents = {
   TOURNAMENT_UPDATE: 'tournament:update',
   /** C5 takım arama ilanı oluşturuldu / güncellendi / kapandı (guild odası) */
   LFG_UPDATE: 'lfg:update',
+  /** Sunucuda rol / yetki değişti (guild odası) — istemciler yetkilerini yeniler */
+  GUILD_ROLES_UPDATE: 'guild:roles',
   /** B7 çekiliş oluşturuldu / güncellendi / bitti (guild odası) */
   GIVEAWAY_UPDATE: 'giveaway:update',
   /** sesli olmayan üyeyi yönetici ses kanalına çağırdı (hedef kullanıcıya) */
@@ -931,6 +933,13 @@ export const SocketEvents = {
   ACTIVITY_STATE: 'activity:state',
   ACTIVITY_LEAVE: 'activity:leave',
 } as const;
+
+/** Soket `guild:roles` */
+export interface GuildRolesUpdatePayload {
+  guildId: string;
+  /** Yalnız bu üyenin rolleri değişti; null = rolün kendisi değişti (herkesi etkileyebilir) */
+  userId: string | null;
+}
 
 /** Uzak kontrol oturumu — kanal + paylaşan başına en fazla 1 controller */
 export type RemoteControlStatus = 'idle' | 'pending' | 'active';
