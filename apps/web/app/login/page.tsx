@@ -26,13 +26,18 @@ function LoginInner() {
 
   const onGoogleLogin = () => {
     setError(null);
-    const isDesktop = Boolean(
-      (window as Window & { dracordDesktop?: { isElectron?: boolean } }).dracordDesktop
-        ?.isElectron,
-    );
-    window.location.href = getDracordClient().getGoogleLoginUrl(
-      isDesktop ? 'desktop' : 'web',
-    );
+    const desktop = (
+      window as Window & {
+        dracordDesktop?: { isElectron?: boolean; openOAuthInBrowser?: (url: string) => Promise<unknown> };
+      }
+    ).dracordDesktop;
+    const url = getDracordClient().getGoogleLoginUrl(desktop?.isElectron ? 'desktop' : 'web');
+    // Google blocks sign-in inside Electron windows: hand it to the default browser
+    if (desktop?.openOAuthInBrowser) {
+      void desktop.openOAuthInBrowser(url);
+      return;
+    }
+    window.location.href = url;
   };
 
   const onAppleLogin = async () => {

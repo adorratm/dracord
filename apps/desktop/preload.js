@@ -31,16 +31,10 @@ contextBridge.exposeInMainWorld('dracordDesktop', {
   getGpuEncodeInfo: () => ipcRenderer.invoke('gpu:encode-info'),
   /** Genel harici link */
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
-  /** Google OAuth — kapatılabilir Electron penceresi (sistem sekmesi kapanmaz) */
+  /** Hesap bağlama (Spotify) — Electron penceresi; Google bunu engeller, girişte kullanma */
   openOAuth: (url) => ipcRenderer.invoke('shell:open-oauth', url),
-  /** Google OAuth — varsayılan tarayıcıda (uygulama içi pencere kapanır) */
+  /** Google girişi — varsayılan tarayıcıda; dracord:// ile geri döner */
   openOAuthInBrowser: (url) => ipcRenderer.invoke('shell:open-oauth-browser', url),
-  /** uygulama içi giriş penceresi yüklenemedi */
-  onOAuthWindowFailed: (callback) => {
-    const handler = (_event, payload) => callback(payload);
-    ipcRenderer.on('oauth:window-failed', handler);
-    return () => ipcRenderer.removeListener('oauth:window-failed', handler);
-  },
   /** A8 — global ses kısayolları: { active, pttVks, muteAccel, deafenAccel } */
   configureVoiceHotkeys: (cfg) => ipcRenderer.invoke('voice-hotkeys:configure', cfg),
   /** sustur / sağırlaştır kısayolu basıldı: { action: 'mute' | 'deafen' } */

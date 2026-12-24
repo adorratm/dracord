@@ -78,26 +78,6 @@ export function LoginPage() {
         {window.dracordDesktop?.openOAuthInBrowser || window.dracordDesktop?.openExternal ? (
           <button
             type="button"
-            onClick={() => void loginGoogle('browser')}
-            style={{
-              marginTop: -6,
-              border: 'none',
-              background: 'transparent',
-              color: colors.textMuted,
-              fontSize: 13,
-              cursor: 'pointer',
-              textDecoration: 'underline',
-              textUnderlineOffset: 3,
-              padding: 4,
-            }}
-          >
-            ya da tarayıcıda aç
-          </button>
-        ) : null}
-
-        {window.dracordDesktop?.openOAuthInBrowser || window.dracordDesktop?.openExternal ? (
-          <button
-            type="button"
             onClick={() => {
               // E6 — WebAuthn needs the https site: sign in there, the session comes back via dracord://oauth
               const open = window.dracordDesktop?.openOAuthInBrowser ?? window.dracordDesktop?.openExternal;

@@ -26,7 +26,7 @@ type AuthCtx = {
   user: PublicUser | null;
   ready: boolean;
   /** 'app' (default): in-app window · 'browser': the default web browser */
-  loginGoogle: (where?: 'app' | 'browser') => Promise<void>;
+  loginGoogle: () => Promise<void>;
   loginHint: string | null;
   logout: () => void;
   setSession: (tokens: AuthTokens, user: PublicUser) => void;
@@ -102,35 +102,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setReady(true));
   }, [client]);
 
-  const loginGoogle = useCallback(async (where: 'app' | 'browser' = 'app') => {
+  // Google refuses to sign in inside embedded windows (“Bu tarayıcı veya uygulama güvenli
+  // olmayabilir”), so this always goes to the default browser; the session comes back
+  // through dracord://oauth.
+  const loginGoogle = useCallback(async () => {
     const url = client.getGoogleLoginUrl('desktop');
-    const openOAuth = window.dracordDesktop?.openOAuth;
-    const openExternal = window.dracordDesktop?.openOAuthInBrowser ?? window.dracordDesktop?.openExternal;
-    if (where === 'browser' && openExternal) {
-      setLoginHint('Varsayılan tarayıcında Google açıldı — girişi orada tamamla, Dracord kendiliğinden açılacak.');
-      const res = await openExternal(url);
-      if (!res?.ok) setLoginHint('Tarayıcı açılamadı. Varsayılan tarayıcını kontrol et ya da uygulama içi girişi dene.');
+    const openInBrowser = window.dracordDesktop?.openOAuthInBrowser ?? window.dracordDesktop?.openExternal;
+    if (!openInBrowser) {
+      window.location.href = url;
       return;
     }
-    if (openOAuth) {
-      setLoginHint('Google giriş penceresi açıldı. Pencere boş kalırsa ya da doğrulama takılırsa aşağıdan “Tarayıcıda aç” ile dene.');
-      const res = await openOAuth(url);
-      if (!res?.ok) {
-        setLoginHint('Giriş penceresi açılamadı — tekrar dene.');
-      }
-      return;
+    setLoginHint('Google tarayıcında açıldı. Girişi orada tamamla; tarayıcı sorarsa Dracord’u açmasına izin ver.');
+    const res = await openInBrowser(url).catch(() => null);
+    if (!res?.ok) {
+      setLoginHint('Tarayıcı açılamadı. Varsayılan tarayıcını kontrol et ya da QR kodla telefonundan giriş yap.');
     }
-    if (openExternal) {
-      setLoginHint('Tarayıcıda Google açılıyor — girişten sonra uygulamaya döneceksin…');
-      const res = await openExternal(url);
-      if (!res?.ok) {
-        setLoginHint(
-          'Tarayıcı açılamadı. Varsayılan tarayıcıyı kontrol et veya tekrar dene.',
-        );
-      }
-      return;
-    }
-    window.location.href = url;
   }, [client]);
 
   const logout = useCallback(() => {
@@ -143,13 +129,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStickerCloudBridge(null);
     setUser(null);
   }, [client]);
-
-  // the in-app Google window could not load: point at the browser instead
-  useEffect(() => {
-    return window.dracordDesktop?.onOAuthWindowFailed?.(() => {
-      setLoginHint('Giriş penceresi yüklenemedi — “Tarayıcıda aç” ile varsayılan tarayıcından giriş yapabilirsin.');
-    });
-  }, []);
 
   // E3 — bu cihazın şifreleme anahtarını kaydet (karşı taraf E2EE açabilsin)
   useEffect(() => {

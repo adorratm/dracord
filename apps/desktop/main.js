@@ -926,7 +926,10 @@ function loadUi(win) {
   void resolveUiEntry().then((entry) => applyUiEntry(win, entry));
 }
 
-/** Google OAuth için ayrı pencere — sistem tarayıcı sekmesi kapanmaz sorununu önler */
+/**
+ * Hesap bağlama (Spotify) için ayrı pencere. Google girişi burada AÇILMAZ: Google gömülü
+ * pencereleri engeller, o akış varsayılan tarayıcıya gider (shell:open-oauth-browser).
+ */
 let oauthWindow = null;
 
 function closeOAuthWindow() {
@@ -1032,7 +1035,7 @@ function openOAuthWindow(rawUrl) {
     show: true,
     autoHideMenuBar: true,
     backgroundColor: '#11131e',
-    title: 'Dracord — Google ile giriş',
+    title: 'Dracord — Hesap bağlama',
     ...(icon ? { icon } : {}),
     webPreferences: {
       nodeIntegration: false,
@@ -1055,14 +1058,6 @@ function openOAuthWindow(rawUrl) {
   } catch {
     /* keep the default */
   }
-  // the page could not load or the window's renderer died: tell the app, which offers the browser
-  const notifyFailed = (reason) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('oauth:window-failed', { reason });
-  };
-  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-    if (isMainFrame && code !== -3 /* aborted: our own redirect handling */) notifyFailed(`${code} ${desc}`.slice(0, 120));
-  });
-  wc.on('render-process-gone', (_e, d) => notifyFailed(d?.reason || 'gone'));
   const onNav = (_event, url) => {
     if (finishOAuthFromUrl(url)) return;
   };
