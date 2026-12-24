@@ -74,9 +74,11 @@ import {
   listenLevel,
   screenShareErrorMessage,
   screenShareSimulcastLayersForHeight,
+  SHARE_AUDIO_CAPTURE,
   isLeftShareAudio,
   setRemoteSourceVolume,
   setShareViewLeft,
+  watchShareDucking,
   type ActiveScreenShare,
 } from '@dracord/ui/screen-share';
 import {
@@ -342,6 +344,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   /** A9 — RNNoise on the published mic (desktop has no DeepFilterNet bundle) */
   const rnnoiseRef = useRef<RnnoiseTrackProcessor | null>(null);
   const stopMicWatchRef = useRef<(() => void) | null>(null);
+  const stopDuckingRef = useRef<(() => void) | null>(null);
   /** Netleştirme düğümleri: ses elemanı → bırakma */
   const clarityRef = useRef(new Map<HTMLMediaElement, () => void>());
   const afkSilenceRef = useRef(false);
@@ -929,6 +932,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       intentionalLeaveRef.current = true;
       stopMicWatchRef.current?.();
       stopMicWatchRef.current = null;
+      stopDuckingRef.current?.();
+      stopDuckingRef.current = null;
       stopNsfwMonitor();
       clearScreenShareView();
       const room = roomRef.current;
@@ -1154,6 +1159,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       });
       // Konuşma halkası — ekran track’ini yeniden bağlama (takılma / flicker)
       room.on(RoomEvent.ActiveSpeakersChanged, refreshPeers);
+      stopDuckingRef.current?.();
+      stopDuckingRef.current = watchShareDucking(
+        room,
+        () => applyShareAudioVolumes(room),
+        (id) => id === DRACORD_BOT_USER_ID,
+      );
       room.on(RoomEvent.LocalTrackPublished, refresh);
       // Mikrofon hiç ses vermiyorsa kullanıcı bunu bilmeden konuşuyor; izleyip uyar
       room.on(RoomEvent.LocalAudioSilenceDetected, (pub) => {
@@ -1809,7 +1820,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const preferFps = shareCap.frameRate >= 30;
     const shareCaptureOpts = (withAudio: boolean) =>
       ({
-        audio: withAudio,
+        audio: withAudio ? SHARE_AUDIO_CAPTURE : false,
         resolution: {
           width: shareCap.width,
           height: shareCap.height,

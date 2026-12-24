@@ -2,7 +2,7 @@
 
 import { measureServerLatency, pageVisible, SERVER_LATENCY_INTERVAL_MS } from '@dracord/ui/server-latency';
 import type { VoiceParticipant } from '@dracord/ui';
-import { isLeftShareAudio, isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume, setShareViewLeft } from '@dracord/ui/screen-share';
+import { SHARE_AUDIO_CAPTURE, watchShareDucking, isLeftShareAudio, isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume, setShareViewLeft } from '@dracord/ui/screen-share';
 import {
   gameVoiceLevel,
   onGameFrameChange,
@@ -19,7 +19,7 @@ import {
   resolveShareCodec,
 } from '@dracord/ui';
 import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dracord/sdk';
-import type { VoiceTakeoverPayload } from '@dracord/types';
+import { DRACORD_BOT_USER_ID, type VoiceTakeoverPayload } from '@dracord/types';
 import {
   LocalTrack,
   Room,
@@ -1796,6 +1796,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
     }, 8_000);
 
+    // Konuşan varken izlenen yayının sesini kıs
+    const stopDucking = watchShareDucking(
+      room,
+      () =>
+        applyOutputVolume(
+          room,
+          audioSettingsRef.current.outputVolume,
+          participantVolumesRef.current,
+          screenShareVolumesRef.current,
+        ),
+      (id) => id === DRACORD_BOT_USER_ID,
+    );
+
     /** Yenilemede presence kalsın (TTL 90s); sessionStorage ile hemen rejoin. */
     const onPageHide = () => {
       if (guildId) {
@@ -1830,6 +1843,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       disposed = true;
       window.clearInterval(heartbeat);
       window.clearInterval(audioHealth);
+      stopDucking();
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
       // setState öncesi yakala — render ref’i false yapmadan presence kararını ver
@@ -2604,7 +2618,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     let shareCap = screenShareCaptureResolution(audioSettingsRef.current);
     const shareCaptureOpts = (withAudio: boolean) =>
       ({
-        audio: withAudio,
+        audio: withAudio ? SHARE_AUDIO_CAPTURE : false,
         resolution: {
           width: shareCap.width,
           height: shareCap.height,

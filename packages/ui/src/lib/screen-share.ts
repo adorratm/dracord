@@ -1,4 +1,13 @@
 import { gameVoiceLevel, spatialGainFor } from './game-audio';
+import { shareDuckGain } from './share-ducking';
+
+export { watchShareDucking } from './share-ducking';
+
+/**
+ * Yayına "sistem sesi" eklenirken bu uygulamanın çaldığı sohbet sesleri karışmasın.
+ * Karışırsa herkes kendi sesini yankı olarak duyar ve yankı engelleyici mikrofonları kısar.
+ */
+export const SHARE_AUDIO_CAPTURE = { restrictOwnAudio: true } as const;
 import {
   Track,
   VideoPresets,
@@ -82,7 +91,7 @@ export function setRemoteSourceVolume(
   const track = pub?.track as unknown as { setVolume?: (v: number) => void } | undefined;
   if (track && typeof track.setVolume === 'function') {
     // Mahalle: mikrofon sesi mesafeye göre kısılır (ekran paylaşım sesi etkilenmez)
-    track.setVolume(source === Track.Source.Microphone ? level * spatialGainFor(participant.identity) : level);
+    track.setVolume(source === Track.Source.Microphone ? level * spatialGainFor(participant.identity) : level * shareDuckGain());
   }
 }
 
