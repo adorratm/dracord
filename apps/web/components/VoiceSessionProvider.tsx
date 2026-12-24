@@ -264,8 +264,9 @@ function voiceAudioCaptureOptions(settings: VoiceAudioSettings): AudioCaptureOpt
   return {
     echoCancellation: true,
     noiseSuppression: true,
-    // AGC ani yükseltme/patlama yapıyordu — seviye yazılım limiter + slider ile
-    autoGainControl: false,
+    // Masaüstü ve mobille aynı: kapalıyken web'den konuşan ~20 dB kısık duyuluyordu.
+    // Ani yükselmeleri MicGainProcessor'daki limiter tutar.
+    autoGainControl: true,
     // sampleRate sabitleme bazı mobil tarayıcılarda constraint hatası verir
     deviceId: settings.inputDeviceId || undefined,
   };
@@ -3090,7 +3091,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         await mic.restartTrack({
           echoCancellation: true,
           noiseSuppression: false,
-          autoGainControl: false,
+          autoGainControl: true,
           deviceId: audioSettingsRef.current.inputDeviceId || undefined,
         });
         await mic.setProcessor(new RnnoiseTrackProcessor() as never);
@@ -3127,7 +3128,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         await mic.restartTrack({
           echoCancellation: true,
           noiseSuppression: false,
-          autoGainControl: false,
+          autoGainControl: true,
           deviceId: audioSettingsRef.current.inputDeviceId || undefined,
         });
 
@@ -3157,7 +3158,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         await mic.restartTrack({
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: false,
+          autoGainControl: true,
           deviceId: audioSettingsRef.current.inputDeviceId || undefined,
         });
         await applyMicGainToTrack(mic, micVolume).catch(() => undefined);
@@ -3178,7 +3179,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     await mic.restartTrack({
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: false,
+      autoGainControl: true,
       deviceId: audioSettingsRef.current.inputDeviceId || undefined,
     });
     await applyMicGainToTrack(mic, micVolume).catch(() => undefined);
