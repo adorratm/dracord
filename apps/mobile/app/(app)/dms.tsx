@@ -83,9 +83,13 @@ export default function DmsScreen() {
         }
       });
       await connectVoiceWithFallback(voiceUrlCandidates(tok), (u) => room.connect(u, tok.token));
-      await room.localParticipant.setMicrophoneEnabled(true);
+      const micOk = await room.localParticipant
+        .setMicrophoneEnabled(true)
+        .then(() => true)
+        .catch(() => false);
       if (mode === 'video') await room.localParticipant.setCameraEnabled(true);
-      setCallStatus(mode === 'video' ? 'Görüntülü arama' : 'Sesli arama');
+      const label = mode === 'video' ? 'Görüntülü arama' : 'Sesli arama';
+      setCallStatus(micOk ? label : `${label} · mikrofon açılamadı, izni kontrol et`);
     } catch (e) {
       setCallStatus(e instanceof Error ? e.message : 'Arama başarısız');
     }

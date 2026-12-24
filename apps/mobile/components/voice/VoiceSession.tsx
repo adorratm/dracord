@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Alert, AppState, LogBox, type AppStateStatus } from 'react-native';
+import { Alert, AppState, LogBox, Platform, type AppStateStatus } from 'react-native';
+import { getRecordingPermissionsAsync } from 'expo-audio';
 import {
   ConnectionState,
   Room,
@@ -36,6 +37,7 @@ import {
 } from '../../lib/voiceCallService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { playUiTone } from '../../lib/sounds';
+import { setVoiceCallActive } from '../../lib/audio-mode';
 
 type CameraFacing = 'user' | 'environment';
 
@@ -186,6 +188,32 @@ async function prepareAudioSession() {
   }
 }
 
+const MIC_RETRY_MS = 700;
+
+/** Mikrofon neden açılmadı — kullanıcı ne yapacağını bilsin */
+async function micFailureMessage(): Promise<string> {
+  const perm = await getRecordingPermissionsAsync().catch(() => null);
+  return perm && !perm.granted
+    ? 'Mikrofon izni kapalı — dinleyici olarak bağlandın. Cihaz Ayarları › Dracord › Mikrofon’u aç.'
+    : 'Mikrofon açılamadı — dinleyici olarak bağlandın. Mikrofonu kullanan başka uygulamayı kapatıp mikrofon düğmesine dokun.';
+}
+
+/** iOS'ta ses oturumu yerleşirken ilk deneme düşebiliyor; bir kez daha dene */
+async function enableMicrophone(room: Room): Promise<boolean> {
+  const publish = isDataSaverOn() ? { audioPreset: { maxBitrate: DATA_SAVER_AUDIO_BITRATE } } : undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await room.localParticipant.setMicrophoneEnabled(true, undefined, publish);
+      return true;
+    } catch (err) {
+      console.warn('[voice] mikrofon açılamadı', err);
+      if (attempt === 0) await new Promise((r) => setTimeout(r, MIC_RETRY_MS));
+      if (room.state !== ConnectionState.Connected) return false;
+    }
+  }
+  return false;
+}
+
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const { client, user } = useAuth();
   const roomRef = useRef<Room | null>(null);
@@ -206,6 +234,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   /** D3 Mahalle — kişi başı kazanç; yeni abone olunan izlere de uygulanır */
   const spatialGainsRef = useRef<Map<string, number> | null>(null);
   const intentionalLeaveRef = useRef(false);
+  /** Süren katılma: aynı kanala ikinci istek ilkini iptal etmesin */
+  const joiningRef = useRef<string | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const afkSilenceRef = useRef(false);
   const lastSpokeAtRef = useRef(Date.now());
@@ -323,6 +353,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const leave = useCallback(async () => {
     intentionalLeaveRef.current = true;
     connectGen.current += 1;
+    joiningRef.current = null;
     if (reconnectTimer.current) {
       clearTimeout(reconnectTimer.current);
       reconnectTimer.current = null;
@@ -368,6 +399,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
+    await setVoiceCallActive(false);
   }, [client, disconnectLiveKit]);
 
   const joinRef = useRef<VoiceSessionApi['join'] | null>(null);
@@ -393,9 +425,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           setVoiceOnOtherClient(false);
           return;
         }
+        // İzin penceresi / bildirim uygulamayı bir an arka plana atar; dönüşte bağlantı baştan başlamasın
+        if (joiningRef.current === channel.id) return;
       }
 
       const gen = ++connectGen.current;
+      joiningRef.current = channel.id;
       const stillThisJoin = () =>
         gen === connectGen.current && !intentionalLeaveRef.current;
 
@@ -411,6 +446,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       await disconnectLiveKit();
       if (!stillThisJoin()) return;
 
+      await setVoiceCallActive(true);
       await prepareAudioSession();
       if (!stillThisJoin()) return;
       void startVoiceCallService({
@@ -594,15 +630,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         const micOn = !mutedRef.current && !deafenedRef.current;
-        await room.localParticipant.setMicrophoneEnabled(
-          micOn,
-          undefined,
-          isDataSaverOn() ? { audioPreset: { maxBitrate: DATA_SAVER_AUDIO_BITRATE } } : undefined,
-        );
-        // push-to-talk: published (first press is instant), then held closed
-        if (micOn && !pttGateOpen()) await room.localParticipant.setMicrophoneEnabled(false);
         setConnected(true);
         setStatus('Bağlı');
+        // Mikrofon açılmasa da odada kal: en azından dinleyebilsin
+        if (micOn && !(await enableMicrophone(room))) {
+          if (!stillThisJoin()) return;
+          mutedRef.current = true;
+          setMutedState(true);
+          void client.updateVoiceState(channel.id, { muted: true }).catch(() => undefined);
+          setStatus(await micFailureMessage());
+        }
+        if (!stillThisJoin()) return;
+        // push-to-talk: published (first press is instant), then held closed
+        if (micOn && !pttGateOpen()) await room.localParticipant.setMicrophoneEnabled(false);
         refreshPeers(room);
         if (!opts?.reclaim) playUiTone('join');
         void startVoiceCallService({
@@ -621,7 +661,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         setVoiceGuildId(null);
         setVoiceChannelName(null);
         await disconnectLiveKit();
+        await setVoiceCallActive(false);
         void stopVoiceCallService();
+      } finally {
+        if (gen === connectGen.current) joiningRef.current = null;
       }
     },
     [client, disconnectLiveKit, refreshPeers],
@@ -642,9 +685,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (afkSilenceRef.current && !v) return; // AFK kanalında mic açılamaz
       setMutedState(v);
       mutedRef.current = v;
-      void roomRef.current?.localParticipant.setMicrophoneEnabled(
-        !v && !deafenedRef.current && !afkSilenceRef.current && pttGateOpen(),
-      );
+      const room = roomRef.current;
+      const open = !v && !deafenedRef.current && !afkSilenceRef.current && pttGateOpen();
+      if (room && open) {
+        void enableMicrophone(room).then(async (ok) => {
+          if (roomRef.current !== room || mutedRef.current) return;
+          if (ok) {
+            setStatus('Bağlı');
+            return;
+          }
+          mutedRef.current = true;
+          setMutedState(true);
+          const chId = channelIdRef.current;
+          if (chId) void client.updateVoiceState(chId, { muted: true }).catch(() => undefined);
+          setStatus(await micFailureMessage());
+        });
+      } else {
+        void room?.localParticipant.setMicrophoneEnabled(open).catch(() => undefined);
+      }
       const ch = channelIdRef.current;
       if (ch) void client.updateVoiceState(ch, { muted: v }).catch(() => undefined);
       syncCallNotification({ muted: v });
@@ -868,8 +926,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const name = channelNameRef.current;
       if (!ch || !gid || intentionalLeaveRef.current) return;
 
+      // iOS: oturumu LiveKit yönetir; her geçişte yeniden etkinleştirmek sayacı şişirip oturumu bozuyor
+      const keepSession = () => {
+        if (Platform.OS === 'android') void prepareAudioSession();
+      };
       if (next === 'background' || next === 'inactive') {
-        void prepareAudioSession();
+        keepSession();
         void startVoiceCallService({
           channelName: name ?? 'Ses',
           connected: roomRef.current?.state === ConnectionState.Connected,
@@ -882,8 +944,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (next !== 'active') return;
 
       const room = roomRef.current;
+      if (joiningRef.current) return;
       if (room && room.state === ConnectionState.Connected) {
-        void prepareAudioSession();
+        keepSession();
         syncCallNotification({ connected: true });
         return;
       }

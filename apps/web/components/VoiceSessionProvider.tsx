@@ -589,6 +589,9 @@ function isIOSWebKit(): boolean {
   );
 }
 
+/** join() içindeki izin denemesi bu süre geçerli sayılır (ms) */
+const MIC_READY_TTL_MS = 30_000;
+
 function micPermissionErrorMessage(err: unknown): string {
   const name =
     err && typeof err === 'object' && 'name' in err
@@ -596,9 +599,9 @@ function micPermissionErrorMessage(err: unknown): string {
       : '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
     if (isIOSWebKit()) {
-      return 'Mikrofon izni gerekli. iOS’ta Chrome Safari motorunu kullanır: Ayarlar → Safari → Mikrofon’dan bu siteye izin ver, sonra kanala tekrar dokun. İzin penceresi açılırsa sayfa değişmeden “İzin Ver”e bas.';
+      return 'Mikrofon açılamadı, dinleyici olarak bağlandın. İzin zaten açıksa tarayıcıyı tamamen kapatıp yeniden aç (Safari bazen izni görmüyor). Değilse Ayarlar → Uygulamalar → Safari (veya Chrome) → Mikrofon’dan izin ver, sonra mikrofon düğmesine dokun.';
     }
-    return 'Mikrofon izni gerekli. Tarayıcı ayarlarından Dracord için mikrofonu aç, sonra ses odasına tekrar gir.';
+    return 'Mikrofon izni kapalı, dinleyici olarak bağlandın. Tarayıcı ayarlarından Dracord için mikrofonu aç, sonra mikrofon düğmesine bas.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return 'Mikrofon bulunamadı. Bir mikrofon bağla ve tekrar dene.';
@@ -715,6 +718,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const participantVolumesRef = useRef<Map<string, number>>(new Map());
   const screenShareVolumesRef = useRef<Map<string, number>>(new Map());
   const restoringRef = useRef(false);
+  /** Mikrofonun jest içinde en son başarıyla açıldığı an */
+  const micReadyAtRef = useRef(0);
   const intentionalLeaveRef = useRef(false);
   const rejoinTimerRef = useRef<number | null>(null);
   const rejoinAttemptRef = useRef(0);
@@ -1629,10 +1634,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         // join() jest içinde izin aldı; restore gibi jestsiz yollar için güvenlik ağı
-        try {
-          await ensureMicrophonePermission();
-        } catch (permErr) {
-          throw new Error(micPermissionErrorMessage(permErr));
+        let micError: string | null = null;
+        // Az önce jest içinde açıldıysa tekrar aç-kapa yapma: iOS'ta art arda deneme mikrofonu düşürüyor
+        if (Date.now() - micReadyAtRef.current > MIC_READY_TTL_MS) {
+          try {
+            await ensureMicrophonePermission();
+          } catch (permErr) {
+            micError = micPermissionErrorMessage(permErr);
+          }
         }
 
         const password = voicePasswordRef.current;
@@ -1687,15 +1696,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         } catch {
           setAudioPlaybackBlocked(true);
         }
-        try {
-          await room.localParticipant.setMicrophoneEnabled(
-            true,
-            voiceAudioCaptureOptions(audioSettingsRef.current),
-            voiceAudioPublishOptions(audioSettingsRef.current.audioBitrateKbps),
-          );
-        } catch (micErr) {
-          room.disconnect();
-          throw new Error(micPermissionErrorMessage(micErr));
+        if (!micError) {
+          try {
+            await room.localParticipant.setMicrophoneEnabled(
+              true,
+              voiceAudioCaptureOptions(audioSettingsRef.current),
+              voiceAudioPublishOptions(audioSettingsRef.current.audioBitrateKbps),
+            );
+          } catch (micErr) {
+            micError = micPermissionErrorMessage(micErr);
+          }
+        }
+        if (disposed) return;
+        if (micError) {
+          setError(micError);
+          mutedRef.current = true;
+          setMuted(true);
+          void client.updateVoiceState(channelId, { muted: true }).catch(() => undefined);
         }
         // push-to-talk: the mic is published (first press is instant) but held closed
         if (!afkSilenceRef.current && !pttGateOpen()) {
@@ -2002,15 +2019,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     try {
       await ensureMicrophonePermission();
     } catch (permErr) {
-      const msg = micPermissionErrorMessage(permErr);
-      setError(msg);
-      throw Object.assign(new Error(msg), {
-        name:
-          permErr && typeof permErr === 'object' && 'name' in permErr
-            ? String((permErr as { name?: string }).name)
-            : 'NotAllowedError',
-      });
+      // Mikrofon yoksa da odaya girilir (dinleyici); mikrofon düğmesi yeniden dener
+      setError(micPermissionErrorMessage(permErr));
+      micReadyAtRef.current = 0;
+      return;
     }
+    micReadyAtRef.current = Date.now();
   }, []);
 
   const leaveActivityMembership = useCallback(
@@ -2273,9 +2287,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (afkSilenceRef.current && !next) return;
       if (mutedRef.current === next) return;
       try {
-        await room.localParticipant.setMicrophoneEnabled(!next && pttGateOpen());
-      } catch {
-        // ignore
+        // Seçenekler: odaya mikrofonsuz girildiyse iz ilk kez burada açılır
+        await room.localParticipant.setMicrophoneEnabled(
+          !next && pttGateOpen(),
+          voiceAudioCaptureOptions(audioSettingsRef.current),
+          voiceAudioPublishOptions(audioSettingsRef.current.audioBitrateKbps),
+        );
+        if (!next) setError(null);
+      } catch (micErr) {
+        if (!next) {
+          // Açılmadı: "açık" gösterme, kullanıcı duyulmadığını bilsin
+          setError(micPermissionErrorMessage(micErr));
+          return;
+        }
       }
       mutedRef.current = next;
       setMuted(next);
@@ -2314,12 +2338,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (mutedRef.current) {
           try {
             await room.localParticipant.setMicrophoneEnabled(pttGateOpen());
-          } catch {
-            // ignore
+            nextMuted = false;
+            mutedRef.current = false;
+            setMuted(false);
+          } catch (micErr) {
+            setError(micPermissionErrorMessage(micErr));
           }
-          nextMuted = false;
-          mutedRef.current = false;
-          setMuted(false);
         }
       }
 

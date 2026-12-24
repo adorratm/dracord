@@ -2,7 +2,8 @@
  * Kısa UI tonları — web `playUiTone` ile aynı notalar (WAV + expo-audio).
  * Native: `expo-audio` → `yarn android` / `yarn ios` ile rebuild gerekir.
  */
-import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import { applyPlaybackMode } from './audio-mode';
 import * as FileSystem from 'expo-file-system/legacy';
 
 export type UiToneKind = 'join' | 'leave' | 'peer-join' | 'peer-leave';
@@ -24,6 +25,11 @@ const CACHE_PREFIX = 'dracord-ui-tone-';
 let modeReady = false;
 const uriCache = new Map<UiToneKind, string>();
 let ensurePromise: Promise<void> | null = null;
+/**
+ * Ton başına tek kalıcı oynatıcı. Çalıp serbest bırakınca expo-audio iOS ses oturumunu kapatıyor,
+ * süren çağrının mikrofonu ve sesi düşüyordu.
+ */
+const players = new Map<UiToneKind, AudioPlayer>();
 
 function writeWav(samples: Float32Array): string {
   const numSamples = samples.length;
@@ -153,12 +159,7 @@ async function ensureToneFiles(): Promise<void> {
 
   if (!modeReady) {
     try {
-      await setAudioModeAsync({
-        playsInSilentMode: true,
-        interruptionMode: 'mixWithOthers',
-        shouldPlayInBackground: false,
-        allowsRecording: false,
-      });
+      await applyPlaybackMode();
       modeReady = true;
     } catch {
       /* LiveKit session açık olabilir */
@@ -188,18 +189,14 @@ export function playUiTone(kind: UiToneKind): void {
       await ensurePromise;
       const uri = uriCache.get(kind);
       if (!uri) return;
-      const player = createAudioPlayer({ uri }, { updateInterval: 1000 });
+      let player = players.get(kind);
+      if (!player) {
+        player = createAudioPlayer({ uri }, { updateInterval: 1000, keepAudioSessionActive: true });
+        players.set(kind, player);
+      }
       player.volume = uiToneVolume;
+      await player.seekTo(0).catch(() => undefined);
       player.play();
-      const ms =
-        kind === 'leave' ? 450 : kind === 'join' ? 280 : kind === 'peer-leave' ? 220 : 180;
-      setTimeout(() => {
-        try {
-          player.release();
-        } catch {
-          /* ignore */
-        }
-      }, ms + 100);
     } catch {
       /* native yok / session */
     }

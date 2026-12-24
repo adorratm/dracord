@@ -30,7 +30,7 @@ export function useSoundboard(
       if (p.guildId !== guildId || p.channelId !== voiceChannelId || !p.url) return;
       if (deafRef.current || active.current >= 3) return;
       try {
-        const player = createAudioPlayer({ uri: p.url }, { updateInterval: 1000 });
+        const player = createAudioPlayer({ uri: p.url }, { updateInterval: 1000, keepAudioSessionActive: true });
         player.volume = Math.min(1, 0.8 * (p.volume ?? 1));
         active.current += 1;
         player.play();

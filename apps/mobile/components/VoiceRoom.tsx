@@ -252,12 +252,14 @@ export function VoiceRoom({
           <Text style={{ color: colors.text, fontSize: 17, fontWeight: '700' }} numberOfLines={1}>
             {channel.name}
           </Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+          <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={3}>
             {inThisChannel
               ? voice.status || (voice.connected ? 'Bağlı' : '…')
               : browsingOther
                 ? 'Göz atılıyor'
-                : 'Bağlı değilsin'}
+                : voice.status
+                  ? `Bağlanılamadı: ${voice.status}`
+                  : 'Bağlı değilsin'}
             {inThisChannel && voice.screenSharing ? ' · Ekran paylaşılıyor' : ''}
             {inThisChannel && voice.camOn ? ' · Kamera açık' : ''}
           </Text>

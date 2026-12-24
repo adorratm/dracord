@@ -7,6 +7,7 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
+import { applyPlaybackMode } from '../../lib/audio-mode';
 import type { DracordClient } from '@dracord/sdk';
 import { SOUNDBOARD_LIMITS, type GuildSoundDto } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
@@ -77,7 +78,7 @@ export function SoundsTab({
     } catch {
       /* ignore */
     }
-    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    void applyPlaybackMode().catch(() => undefined);
     if (recorder.uri && dur >= 0.3) setTake({ uri: recorder.uri, dur: Math.round(dur * 10) / 10 });
   };
 
@@ -105,7 +106,7 @@ export function SoundsTab({
         if (el >= MAX_SEC) void stop();
       }, 100);
     } catch {
-      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      void applyPlaybackMode().catch(() => undefined);
       Alert.alert('Ses kaydı', 'Kayıt başlatılamadı.');
     }
   };

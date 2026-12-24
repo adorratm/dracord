@@ -8,6 +8,7 @@ import {
   useAudioPlayerStatus,
   useAudioRecorder,
 } from 'expo-audio';
+import { applyPlaybackMode } from '../lib/audio-mode';
 import type { DracordClient } from '@dracord/sdk';
 import {
   VOICE_MESSAGE_MAX_SEC,
@@ -78,7 +79,7 @@ export function VoiceRecorderBar({
   useEffect(() => onRecordingChange?.(recording), [recording]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const restoreMode = () => {
-    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    void applyPlaybackMode().catch(() => undefined);
   };
 
   const start = async () => {
