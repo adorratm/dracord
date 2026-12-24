@@ -2,11 +2,14 @@ const KEY = 'dracord_participant_volumes';
 const SCREEN_SHARE_KEY = 'dracord_screen_share_volumes';
 const MUSIC_BOT_VOL_KEY = 'dracord_music_bot_volume';
 
+/** Kişi başı ses: 100 = olduğu gibi, 200 = yükseltilmiş */
+export const MAX_PARTICIPANT_VOLUME = 200;
+
 function clampVol(n: number): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
-function loadVolumeMap(storageKey: string): Record<string, number> {
+function loadVolumeMap(storageKey: string, max = 100): Record<string, number> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(storageKey);
@@ -14,7 +17,7 @@ function loadVolumeMap(storageKey: string): Record<string, number> {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const out: Record<string, number> = {};
     for (const [id, v] of Object.entries(parsed)) {
-      if (typeof v === 'number' && Number.isFinite(v)) out[id] = clampVol(v);
+      if (typeof v === 'number' && Number.isFinite(v)) out[id] = Math.max(0, Math.min(max, Math.round(v)));
     }
     return out;
   } catch {
@@ -32,7 +35,7 @@ function saveVolumeMap(storageKey: string, volumes: Record<string, number>): voi
 }
 
 export function loadParticipantVolumes(): Record<string, number> {
-  return loadVolumeMap(KEY);
+  return loadVolumeMap(KEY, MAX_PARTICIPANT_VOLUME);
 }
 
 export function saveParticipantVolumes(volumes: Record<string, number>): void {

@@ -47,7 +47,6 @@ import {
   saveVoiceAudioSettings,
   screenShareCaptureResolution,
   SCREEN_SHARE_VIEW_QUALITY_SPECS,
-  softVolumeCurve,
   type ScreenShareFps,
   type ScreenShareResolutionId,
   type ScreenShareViewQualityId,
@@ -55,7 +54,7 @@ import {
   type VoiceBitrateKbps,
 } from '@/lib/voice-settings';
 import {
-  loadParticipantVolumes,
+  MAX_PARTICIPANT_VOLUME,
   loadScreenShareVolumes,
   saveParticipantVolumes,
   saveScreenShareVolumes,
@@ -75,6 +74,7 @@ import {
   screenShareErrorMessage,
   screenShareSimulcastLayersForHeight,
   SHARE_AUDIO_CAPTURE,
+  voiceLevel,
   isLeftShareAudio,
   setRemoteSourceVolume,
   setShareViewLeft,
@@ -91,7 +91,9 @@ import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dra
 import type { VoiceStatePayload, VoiceTakeoverPayload } from '@dracord/types';
 import { useAuth } from '../auth';
 import { watchMicSilence } from './mic-silence';
-import { applyVoiceClarity } from './voice-clarity';
+import { applyVoiceClarity, type VoiceClarity } from './voice-clarity';
+import { createReceiveCheck } from './receive-check';
+import { loadDesktopParticipantVolumes } from './participant-volume-migration';
 
 /** Gelen sesi denetleme aralığı (ms) */
 const REMOTE_AUDIO_CHECK_MS = 8_000;
@@ -119,6 +121,9 @@ type AudioDevice = { deviceId: string; label: string };
 const MIC_FAILED_MSG = 'Mikrofon açılamadı. Ayarlar › Ses bölümünden mikrofonunu kontrol et.';
 const MIC_SILENT_MSG =
   'Mikrofonundan hiç ses gelmiyor, seni duymuyorlar. Ayarlar › Ses bölümünden doğru mikrofonu seç.';
+
+const PEER_SILENT_SUFFIX =
+  ' kişisinin mikrofonundan ses gelmiyor. Sorun onun tarafında: mikrofon seçimini kontrol etsin.';
 
 const NO_CAMERA_MSG =
   'Kamera bulunamadı. Bağlı bir webcam veya telefon kamerası olduğundan emin ol.';
@@ -335,7 +340,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const screenSharingRef = useRef(false);
   const audioSettingsRef = useRef(loadVoiceAudioSettings());
   const screenShareVolumesRef = useRef(loadScreenShareVolumes());
-  const participantVolumesRef = useRef(loadParticipantVolumes());
+  const participantVolumesRef = useRef(loadDesktopParticipantVolumes());
   const preMuteVolumesRef = useRef(new Map<string, number>());
   const nsfwShareMonitorRef = useRef<NsfwMonitorHandle | null>(null);
   const nsfwCooldownUntilRef = useRef(0);
@@ -345,8 +350,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const rnnoiseRef = useRef<RnnoiseTrackProcessor | null>(null);
   const stopMicWatchRef = useRef<(() => void) | null>(null);
   const stopDuckingRef = useRef<(() => void) | null>(null);
-  /** Netleştirme düğümleri: ses elemanı → bırakma */
-  const clarityRef = useRef(new Map<HTMLMediaElement, () => void>());
+  /** Netleştirme düğümleri (ses elemanı başına) */
+  const clarityRef = useRef(new Map<HTMLMediaElement, VoiceClarity>());
+  /** Konuşanların ses elemanlarına kişi + genel seviyeyi uygula */
+  const applyMicVolumes = useCallback(() => {
+    const out = audioSettingsRef.current.outputVolume;
+    for (const el of attached.current) {
+      const id = el.dataset.peer;
+      if (!id || el.dataset.source !== Track.Source.Microphone) continue;
+      const level = voiceLevel(out, participantVolumesRef.current[id] ?? 100, id);
+      el.volume = Math.min(1, level);
+      clarityRef.current.get(el)?.setBoost(level);
+    }
+  }, []);
   const afkSilenceRef = useRef(false);
   /** AFK sessizliğinden önceki mikrofon / kulaklık durumu */
   const beforeAfkRef = useRef({ muted: false, deafened: false });
@@ -461,7 +477,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const [activeScreenShare, setActiveScreenShare] = useState<ActiveScreenShare | null>(null);
   const [screenShareViewPaused, setScreenShareViewPaused] = useState(false);
   const [screenShareVolumes, setScreenShareVolumes] = useState(loadScreenShareVolumes);
-  const [participantVolumes, setParticipantVolumes] = useState(loadParticipantVolumes);
+  const [participantVolumes, setParticipantVolumes] = useState(loadDesktopParticipantVolumes);
   const [audioSettings, setAudioSettings] = useState(loadVoiceAudioSettings);
   const [noiseCancellation, setNoiseCancellation] = useState(loadNoiseOn);
   const [audioInputDevices, setAudioInputDevices] = useState<AudioDevice[]>([]);
@@ -944,7 +960,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         el.remove();
       }
       attached.current = [];
-      for (const release of clarityRef.current.values()) release();
+      for (const clarity of clarityRef.current.values()) clarity.release();
       clarityRef.current.clear();
       for (const [identity, track] of cameraTracksRef.current) {
         const el = cameraEls.current.get(identity);
@@ -1103,8 +1119,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             } catch {
               /* ignore */
             }
-          } else if (participant.identity !== DRACORD_BOT_USER_ID) {
-            clarityRef.current.set(el, applyVoiceClarity(el, track.mediaStreamTrack));
+          } else {
+            if (participant.identity !== DRACORD_BOT_USER_ID) {
+              clarityRef.current.set(
+                el,
+                applyVoiceClarity(el, track.mediaStreamTrack, () => participant.isSpeaking),
+              );
+            }
+            applyMicVolumes();
           }
         }
         refresh();
@@ -1114,7 +1136,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         const el = audioElements.get(track);
         if (el) {
           audioElements.delete(track);
-          clarityRef.current.get(el)?.();
+          clarityRef.current.get(el)?.release();
           clarityRef.current.delete(el);
           attached.current = attached.current.filter((x) => x !== el);
           el.srcObject = null;
@@ -1353,20 +1375,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     saveVoiceAudioSettings(next);
   }, []);
 
-  const applyMicVolumes = useCallback((room: Room) => {
-    const out = audioSettingsRef.current.outputVolume;
-    for (const p of room.remoteParticipants.values()) {
-      const micPct = participantVolumesRef.current[p.identity] ?? 100;
-      setRemoteSourceVolume(p, Track.Source.Microphone, listenLevel(out, micPct));
-    }
-  }, []);
-
   // oyun penceresi açılıp kapanınca konuşmacı seviyelerini yeniden uygula
   useEffect(
     () =>
       onGameFrameChange(() => {
         const room = roomRef.current;
-        if (room) applyMicVolumes(room);
+        if (room) applyMicVolumes();
       }),
     [applyMicVolumes],
   );
@@ -1400,9 +1414,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   // Hayalet sessizlik onarımı: abone olunmamış, kapatılmış ya da duraklamış gelen sesi geri aç
   useEffect(() => {
     if (!connected) return;
+    const check = createReceiveCheck();
     const t = window.setInterval(() => {
       const room = roomRef.current;
       if (!room) return;
+      // Kulaklık kapalıyken ses çekilmez; ölçüm yanıltır
+      const listening = !deafenedRef.current && !afkSilenceRef.current;
+      if (listening) void check(room).then((silent) => {
+        if (roomRef.current !== room) return;
+        setStatus((cur) => {
+          const ours = cur?.endsWith(PEER_SILENT_SUFFIX);
+          if (cur && !ours) return cur;
+          return silent ? `${silent}${PEER_SILENT_SUFFIX}` : ours ? null : cur;
+        });
+      });
       for (const p of room.remoteParticipants.values()) {
         for (const pub of p.audioTrackPublications.values()) {
           if (isLeftShareAudio(room, pub)) continue;
@@ -1434,25 +1459,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const setParticipantVolume = useCallback(
     (identity: string, volume: number) => {
-      const v = Math.max(0, Math.min(100, Math.round(volume)));
-      setParticipantVolumes((prev) => {
-        const next = { ...prev, [identity]: v };
-        participantVolumesRef.current = next;
-        saveParticipantVolumes(next);
-        return next;
-      });
-      const room = roomRef.current;
-      if (!room) return;
-      const p = room.remoteParticipants.get(identity);
-      if (p) {
-        setRemoteSourceVolume(
-          p,
-          Track.Source.Microphone,
-          listenLevel(audioSettingsRef.current.outputVolume, v),
-        );
-      }
+      const v = Math.max(0, Math.min(MAX_PARTICIPANT_VOLUME, Math.round(volume)));
+      const next = { ...participantVolumesRef.current, [identity]: v };
+      participantVolumesRef.current = next;
+      setParticipantVolumes(next);
+      saveParticipantVolumes(next);
+      applyMicVolumes();
     },
-    [],
+    [applyMicVolumes],
   );
 
   const isLocalMutedParticipant = useCallback((identity: string) => {
@@ -1487,15 +1501,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       patchAudioSettings({ outputVolume: Math.min(2, Math.max(0, v)) });
       const room = roomRef.current;
       if (room) {
-        applyMicVolumes(room);
+        applyMicVolumes();
         applyShareAudioVolumes(room);
-        for (const el of attached.current) {
-          try {
-            el.volume = softVolumeCurve(Math.min(2, Math.max(0, v)));
-          } catch {
-            /* ignore */
-          }
-        }
       }
     },
     [applyMicVolumes, applyShareAudioVolumes, patchAudioSettings],

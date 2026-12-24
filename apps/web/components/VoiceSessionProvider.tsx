@@ -2,7 +2,7 @@
 
 import { measureServerLatency, pageVisible, SERVER_LATENCY_INTERVAL_MS } from '@dracord/ui/server-latency';
 import type { VoiceParticipant } from '@dracord/ui';
-import { SHARE_AUDIO_CAPTURE, watchShareDucking, isLeftShareAudio, isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume, setShareViewLeft } from '@dracord/ui/screen-share';
+import { SHARE_AUDIO_CAPTURE, watchShareDucking, isLeftShareAudio, isScreenShareAudioFailure, listenLevel, setRemoteSourceVolume, voiceElementVolume, voiceLevel, setShareViewLeft } from '@dracord/ui/screen-share';
 import {
   gameVoiceLevel,
   onGameFrameChange,
@@ -531,13 +531,25 @@ function applyOutputVolume(
   room.remoteParticipants.forEach((p) => {
     const micPct = personalVolumes?.get(p.identity) ?? 100;
     const sharePct = screenShareVolumes?.get(p.identity) ?? 100;
-    setRemoteSourceVolume(p, Track.Source.Microphone, listenLevel(outputVolume, micPct));
+    applyVoiceVolume(p, outputVolume, micPct);
     setRemoteSourceVolume(
       p,
       Track.Source.ScreenShareAudio,
       listenLevel(outputVolume, sharePct),
     );
   });
+}
+
+/** Web'de konuşan seviyesi; müzik botu eski (paylı) seviyesinde kalır */
+function applyVoiceVolume(p: RemoteParticipant, outputVolume: number, pct: number) {
+  const level =
+    p.identity === DRACORD_BOT_USER_ID
+      ? listenLevel(outputVolume, Math.min(100, pct))
+      : voiceElementVolume(voiceLevel(outputVolume, pct, p.identity));
+  const track = p.getTrackPublication(Track.Source.Microphone)?.track as
+    | { setVolume?: (v: number) => void }
+    | undefined;
+  track?.setVolume?.(level);
 }
 
 function clampVol(v: number) {
@@ -1099,7 +1111,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const out = audioSettingsRef.current.outputVolume;
       const micPct = participantVolumesRef.current.get(p.identity) ?? 100;
       const sharePct = screenShareVolumesRef.current.get(p.identity) ?? 100;
-      setRemoteSourceVolume(p, Track.Source.Microphone, listenLevel(out, micPct));
+      applyVoiceVolume(p, out, micPct);
       setRemoteSourceVolume(p, Track.Source.ScreenShareAudio, listenLevel(out, sharePct));
     });
     reportVoiceActivity(othersSpeaking);
@@ -1497,7 +1509,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const out = audioSettingsRef.current.outputVolume;
       const micPct = participantVolumesRef.current.get(p.identity) ?? 100;
       const sharePct = screenShareVolumesRef.current.get(p.identity) ?? 100;
-      setRemoteSourceVolume(p, Track.Source.Microphone, listenLevel(out, micPct));
+      applyVoiceVolume(p, out, micPct);
       setRemoteSourceVolume(p, Track.Source.ScreenShareAudio, listenLevel(out, sharePct));
       syncAll();
     });
@@ -1527,11 +1539,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           : (participantVolumesRef.current.get(participant.identity) ?? 100);
         const level = listenLevel(out, personalPct);
         if (participant instanceof Object && 'identity' in participant) {
-          setRemoteSourceVolume(
-            participant as RemoteParticipant,
-            isShareAudio ? Track.Source.ScreenShareAudio : Track.Source.Microphone,
-            level,
-          );
+          if (isShareAudio) {
+            setRemoteSourceVolume(participant as RemoteParticipant, Track.Source.ScreenShareAudio, level);
+          } else {
+            applyVoiceVolume(participant as RemoteParticipant, out, personalPct);
+          }
         }
         try {
           ensureSingleRemoteAudioElement(track, participant.identity);
@@ -2154,11 +2166,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const remote = room.remoteParticipants.get(identity);
     if (!remote) return;
     const out = audioSettingsRef.current.outputVolume;
-    setRemoteSourceVolume(
-      remote,
-      Track.Source.Microphone,
-      listenLevel(out, Math.max(0, Math.min(200, volume))),
-    );
+    applyVoiceVolume(remote, out, Math.max(0, Math.min(200, volume)));
   }, []);
 
   const applyScreenShareAudioVolume = useCallback((identity: string, volume: number) => {
@@ -2185,7 +2193,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         saveParticipantVolumes(next);
         return next;
       });
-      applyParticipantVolume(identity, Math.min(100, v));
+      applyParticipantVolume(identity, v);
     },
     [applyParticipantVolume],
   );

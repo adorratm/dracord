@@ -3,7 +3,7 @@
  * Uğultuyu keser, anlaşılırlık bandını (~3 kHz) açar, kısık sesi yükseltip bağıranı tutar.
  *
  * İşlenmiş ses aynı <audio> elemanından çalınır; susturma, ses seviyesi ve hoparlör seçimi değişmeden çalışır.
- * Ses motoru çalışmıyorsa eleman ham sese döner — netleştirme yüzünden kimse sessiz kalmaz.
+ * İşlenmiş ses akmıyorsa eleman ham sesi çalar — netleştirme yüzünden kimse sessiz kalmaz.
  */
 let ctx: AudioContext | null = null;
 
@@ -12,7 +12,8 @@ function context(): AudioContext {
   return ctx;
 }
 
-function buildChain(ac: AudioContext, input: AudioNode): AudioNode {
+/** `boost` eşitleyicinin arkasında: önünde olsaydı eşitleyici kullanıcının artışını geri bastırırdı */
+function buildChain(ac: AudioContext, input: AudioNode, boost: GainNode): AudioNode {
   const rumble = ac.createBiquadFilter();
   rumble.type = 'highpass';
   rumble.frequency.value = 90;
@@ -41,44 +42,99 @@ function buildChain(ac: AudioContext, input: AudioNode): AudioNode {
   const trim = ac.createGain();
   trim.gain.value = 0.85;
 
-  input.connect(rumble).connect(presence).connect(leveler).connect(limiter).connect(trim);
+  input.connect(rumble).connect(presence).connect(leveler).connect(boost).connect(limiter).connect(trim);
   return trim;
 }
 
-/** `el` zaten `track`'i çalıyor olmalı. Dönen fonksiyon düğümleri bırakır. */
-export function applyVoiceClarity(el: HTMLMediaElement, track: MediaStreamTrack): () => void {
+/** İşlenmiş sese geçmeden / geçtikten sonra denetim aralığı (ms) */
+const CHECK_MS = 250;
+/** Karşı taraf konuşurken işlenmiş ses bu kadar denetim boyunca boşsa ham sese dön */
+const SILENT_CHECKS = 3;
+
+export interface VoiceClarity {
+  /** 1 = olduğu gibi; üstü yükseltir (tepe sınırlayıcı çatlamayı önler) */
+  setBoost: (gain: number) => void;
+  /** Şu an işlenmiş ses mi çalıyor */
+  isProcessed: () => boolean;
+  release: () => void;
+}
+
+/**
+ * `el` zaten `track`'i çalıyor olmalı. Ham sesle başlar; işlenmiş sesin gerçekten aktığı görülünce ona geçer,
+ * akış durursa (ses motoru takıldı, hoparlör değişti) geri döner.
+ */
+export function applyVoiceClarity(
+  el: HTMLMediaElement,
+  track: MediaStreamTrack,
+  isSpeaking: () => boolean,
+): VoiceClarity {
+  const raw = new MediaStream([track]);
+  const none: VoiceClarity = { setBoost: () => undefined, isProcessed: () => false, release: () => undefined };
   let ac: AudioContext;
   let source: MediaStreamAudioSourceNode;
+  let boost: GainNode;
+  let analyser: AnalyserNode;
   let out: MediaStreamAudioDestinationNode;
-  const raw = new MediaStream([track]);
   try {
     ac = context();
     source = ac.createMediaStreamSource(raw);
+    boost = ac.createGain();
+    analyser = ac.createAnalyser();
+    analyser.fftSize = 16384;
     out = ac.createMediaStreamDestination();
-    buildChain(ac, source).connect(out);
+    const end = buildChain(ac, source, boost);
+    end.connect(out);
+    end.connect(analyser);
   } catch {
-    return () => undefined;
+    return none;
   }
   // Chromium, uzak sesi ancak bir medya elemanı çekiyorsa Web Audio'ya verir
   const pump = new Audio();
   pump.muted = true;
   pump.srcObject = raw;
   void pump.play().catch(() => undefined);
+  if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
 
-  const pick = () => {
-    const next = ac.state === 'running' ? out.stream : raw;
-    if (el.srcObject === next) return;
-    el.srcObject = next;
+  const samples = new Float32Array(analyser.fftSize);
+  let processed = false;
+  let silentChecks = 0;
+  let lastTime = ac.currentTime;
+
+  const play = (next: boolean) => {
+    if (processed === next) return;
+    processed = next;
+    el.srcObject = next ? out.stream : raw;
     void el.play().catch(() => undefined);
   };
-  ac.addEventListener('statechange', pick);
-  if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
-  pick();
+  const timer = window.setInterval(() => {
+    const flowing = ac.state === 'running' && ac.currentTime > lastTime;
+    lastTime = ac.currentTime;
+    if (!flowing) {
+      play(false);
+      if (ac.state !== 'running') void ac.resume().catch(() => undefined);
+      return;
+    }
+    analyser.getFloatTimeDomainData(samples);
+    if (samples.some((v) => Math.abs(v) > 0.0005)) {
+      silentChecks = 0;
+      play(true);
+      return;
+    }
+    silentChecks = isSpeaking() ? silentChecks + 1 : 0;
+    if (silentChecks >= SILENT_CHECKS) play(false);
+  }, CHECK_MS);
 
-  return () => {
-    ac.removeEventListener('statechange', pick);
-    source.disconnect();
-    out.disconnect();
-    pump.srcObject = null;
+  return {
+    setBoost: (gain) => {
+      boost.gain.value = Math.max(1, gain);
+    },
+    isProcessed: () => processed,
+    release: () => {
+      window.clearInterval(timer);
+      source.disconnect();
+      boost.disconnect();
+      out.disconnect();
+      pump.srcObject = null;
+    },
   };
 }

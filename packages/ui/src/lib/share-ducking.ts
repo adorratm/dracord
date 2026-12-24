@@ -16,6 +16,7 @@ export function shareDuckGain(): number {
 
 type DuckRoom = {
   remoteParticipants: Map<string, { identity: string; isSpeaking: boolean }>;
+  localParticipant: { isSpeaking: boolean };
   on: (event: 'activeSpeakersChanged', cb: () => void) => unknown;
   off: (event: 'activeSpeakersChanged', cb: () => void) => unknown;
 };
@@ -44,7 +45,8 @@ export function watchShareDucking(
     }, STEP_MS);
   };
   const onSpeakers = () => {
-    const talking = [...room.remoteParticipants.values()].some((p) => p.isSpeaking && !ignore(p.identity));
+    // Ben konuşurken de: hoparlörden çalan yayın yankı engelleyiciyi tetikleyip mikrofonumu kısıyor
+    const talking = room.localParticipant.isSpeaking || [...room.remoteParticipants.values()].some((p) => p.isSpeaking && !ignore(p.identity));
     if (talking) {
       if (release) clearTimeout(release);
       release = null;

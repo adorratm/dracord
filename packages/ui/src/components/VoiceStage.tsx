@@ -1031,6 +1031,7 @@ export function VoiceStage({
                               </span>
                               <VolumeSlider
                                 size="sm"
+                                max={p.isBot ? 100 : 200}
                                 value={vol}
                                 aria-label={
                                   p.isBot

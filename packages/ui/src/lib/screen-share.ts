@@ -113,6 +113,19 @@ export function isLeftShareAudio(room: Room, pub: { source: Track.Source }): boo
   return pub.source === Track.Source.ScreenShareAudio && shareViewLeft.has(room);
 }
 
+/**
+ * Konuşan kişinin seviyesi: 1 = geldiği gibi (kişi %100, genel çıkış %100), 1'in üstü yükseltme.
+ * `listenLevel`'daki pay burada yok: o eğri iki kez uygulanınca sohbet %100'de bile ~10 dB kısık çalıyordu.
+ */
+export function voiceLevel(outputVolume: number, personalPct: number, identity: string): number {
+  return Math.max(0, outputVolume) * Math.max(0, personalPct / 100) * spatialGainFor(identity);
+}
+
+/** <audio>.volume 1'i geçemez: %100 → 0.7, %200 → 1. Yükseltme düğümü olmayan yerler (web) için. */
+export function voiceElementVolume(level: number): number {
+  return level <= 1 ? Math.max(0, level) * 0.7 : Math.min(1, 0.7 + (level - 1) * 0.3);
+}
+
 export function listenLevel(outputVolume: number, personalPct: number): number {
   // oyun odasında konuşmacılar oyunun altında kalmasın
   return gameVoiceLevel(softVolumeCurve(outputVolume) * softVolumeCurve(personalPct / 100));

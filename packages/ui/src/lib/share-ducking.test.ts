@@ -10,6 +10,7 @@ function fakeRoom() {
   return {
     room: {
       remoteParticipants: people,
+      localParticipant: { isSpeaking: false },
       on: (_: string, f: () => void) => (cb = f),
       off: () => (cb = null),
     },
