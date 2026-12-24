@@ -9,3 +9,4 @@ export * from './words';
 export * from './kinds';
 export * from './activity-sync';
 export * from './result';
+export * from './billiards-physics';

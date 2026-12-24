@@ -217,6 +217,8 @@ export function ThreeSceneHost({ className, orthographic, onReady, children }: P
       }
       if (renderer) {
         renderer.dispose();
+        // Bağlamı hemen bırak — oyuna gir/çık birikince tarayıcı aktif sahneyi düşürüyor (16 sınırı)
+        renderer.forceContextLoss();
         renderer.domElement.remove();
         renderer = null;
       }

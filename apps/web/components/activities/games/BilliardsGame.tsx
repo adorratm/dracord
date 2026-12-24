@@ -29,6 +29,23 @@ import {
   type BilliardGroupsMap as GroupsMap,
   type BilliardPocketedMap as PocketedMap,
   type BilliardShot as Shot,
+  type BilliardBody,
+  type BilliardPhysicsEvents,
+  type BilliardShotTrace,
+  BILLIARDS_BALL_R as R,
+  BILLIARDS_HALF_X as HX,
+  BILLIARDS_HALF_Z as HZ,
+  BILLIARDS_MAX_STEPS,
+  BILLIARDS_POCKETS as POCKETS,
+  BILLIARDS_POCKET_R as POCKET_R,
+  BILLIARDS_POCKET_SINK as POCKET_SINK,
+  BILLIARDS_STEP,
+  billiardsBeginShot,
+  billiardsFromNorm as fromNorm,
+  billiardsMoving,
+  billiardsNearestPocket as nearestPocket,
+  billiardsStep,
+  billiardsToNorm as toNorm,
   billiardsBallGroup as ballGroup,
   billiardsParseBalls as parseBalls,
   billiardsParseGroups as parseGroups,
@@ -38,56 +55,25 @@ import {
   billiardsOpposite as opposite,
 } from '@dracord/game-core';
 
-type Body = {
-  id: number;
-  x: number;
-  z: number;
-  vx: number;
-  vz: number;
-  sunk: boolean;
+type Body = BilliardBody & {
+  /** Bir önceki fizik adımındaki konum — çizim iki adım arasını doldurur */
+  px: number;
+  pz: number;
+  /** State'teki hedef konum */
   tx: number;
   tz: number;
   mesh: Mesh;
 };
 
-const W = 10;
-const D = 5;
-const R = 0.2;
-const HX = 4.8;
-const HZ = 2.3;
-/** Cep — çekim yok; ağızda yastık kapalı, merkezde bat */
-const POCKET_R = 0.42;
-/** Batır eşiği */
-const POCKET_SINK = POCKET_R * 0.88;
-/** Yan cep: yastık muafiyeti (x yarım genişlik) — gizli engel olmasın */
-const SIDE_MOUTH_X = 0.72;
-const SIDE_MOUTH_Z = 0.95;
-/** Köşe cep ağız yarıçapı */
-const CORNER_MOUTH = 0.78;
-const POCKETS: [number, number][] = [
-  [-5.0, -2.5],
-  [0, -2.68],
-  [5.0, -2.5],
-  [-5.0, 2.5],
-  [0, 2.68],
-  [5.0, 2.5],
-];
-
-function isSidePocket(px: number) {
-  return Math.abs(px) < 0.15;
-}
-
-/** Top cep ağzında mı? (yan cep için dikdörtgen ağız — yastık engellemesin) */
-function inPocketMouth(x: number, z: number, px: number, pz: number) {
-  if (isSidePocket(px)) {
-    return Math.abs(x - px) <= SIDE_MOUTH_X && Math.abs(z - pz) <= SIDE_MOUTH_Z;
-  }
-  return Math.hypot(x - px, z - pz) <= CORNER_MOUTH;
-}
 /** Güç çubuğu: 0→100 (ms) */
 const CHARGE_DURATION_MS = 1000;
-/** Otorite vuruşu sırasında izleyiciye ara top konumu (ms) */
-const MID_SHOT_SNAPSHOT_MS = 220;
+/** Sonuç geldiği hâlde yerel oynatma sürüyorsa: önce hızlandır, sonra bitir (ms) */
+const VIEWER_CATCH_UP_AFTER_MS = 500;
+const VIEWER_GIVE_UP_AFTER_MS = 4000;
+/** Kare atlansa da (sekme takılması) tek karede oynatılacak en uzun süre (sn) */
+const MAX_FRAME_S = 0.1;
+/** Hamle gönderimi: çakışma / kopma olursa yeniden dene (ms) */
+const PATCH_RETRY_MS = [120, 300, 700, 1500, 3000];
 const CUE_START = { x: -3, z: 0 };
 /** Klasik doygun bilardo renkleri (pastel değil) */
 const BALL_COLORS = [
@@ -102,10 +88,6 @@ const BALL_COLORS = [
   '#141414',
 ];
 const RACK_ORDER = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
-
-function toNorm(x: number, z: number) {
-  return { x: round4(x / W + 0.5), y: round4(z / D + 0.5) };
-}
 
 function defaultBalls(): Ball[] {
   const balls: Ball[] = [{ id: 0, ...toNorm(CUE_START.x, CUE_START.z), vx: 0, vy: 0 }];
@@ -394,7 +376,7 @@ export function BilliardsGame(props: GameProps) {
       shadow.position.y = 0.01;
       root.add(shadow);
       (mesh as Mesh & { userData: { shadow?: Mesh } }).userData.shadow = shadow;
-      bodies.set(id, { id, x: 0, z: 0, vx: 0, vz: 0, sunk: false, tx: 0, tz: 0, mesh });
+      bodies.set(id, { id, x: 0, z: 0, vx: 0, vz: 0, sunk: false, px: 0, pz: 0, tx: 0, tz: 0, mesh });
     }
 
     const aimMat = new THREE.LineBasicMaterial({
@@ -561,15 +543,14 @@ export function BilliardsGame(props: GameProps) {
     };
 
     let simulating = false;
-    /** Rakip simü bitti ama otorite balls henüz gelmedi — eski state'e snap etme */
-    let waitingAuthority = false;
-    let waitingAuthoritySince = 0;
-    const WAITING_AUTHORITY_MS = 4500;
-    let pendingSync = false;
+    /** İzleyici: yerel oynatma bitti, vuranın sonucu bekleniyor */
+    let waitingResult = false;
+    /** İzleyici: sonuç state'e düştü (yerel oynatma sürüyor olabilir) */
+    let resultReadyAt = 0;
+    let playingShotId: number | null = null;
     let snapped = false;
-    let simTime = 0;
-    let lastMidShotSnapAt = 0;
-    let midShotSnapBusy = false;
+    let simSteps = 0;
+    let simAcc = 0;
     let charging = false;
     let chargePower = 0;
     let chargeStartedAt = 0;
@@ -579,8 +560,7 @@ export function BilliardsGame(props: GameProps) {
     let lastPower = -1;
     let raf = 0;
     let last = performance.now();
-    let firstHitId: number | null = null;
-    let sunkThisShot: number[] = [];
+    let trace: BilliardShotTrace = { firstHitId: null, sunk: [] };
     let shotOwner: string | null = null;
     let isLocalAuthority = false;
     const raycaster = new THREE.Raycaster();
@@ -612,19 +592,19 @@ export function BilliardsGame(props: GameProps) {
     };
 
     /** Mesh + gölge — her hareket sonrası */
-    const syncBallVisual = (b: Body, y = R) => {
+    const syncBallVisual = (b: Body, y = R, x = b.x, z = b.z) => {
       if (b.sunk) {
         hideSunk(b);
         return;
       }
       b.mesh.visible = true;
-      b.mesh.position.set(b.x, y, b.z);
+      b.mesh.position.set(x, y, z);
       const sh = ballShadow(b);
       if (sh) {
         const dropping = y < R * 0.85;
         sh.visible = !dropping;
         sh.scale.setScalar(dropping ? 0.4 : 1);
-        sh.position.set(b.x + 0.03, 0.012, b.z + 0.03);
+        sh.position.set(x + 0.03, 0.012, z + 0.03);
       }
     };
 
@@ -646,16 +626,6 @@ export function BilliardsGame(props: GameProps) {
       return out;
     };
 
-    /** Ara snapshot — fizik hızlarına dokunma */
-    const exportBallsLive = (): Ball[] => {
-      const out: Ball[] = [];
-      for (const b of [...bodies.values()].sort((a, c) => a.id - c.id)) {
-        const n = toNorm(b.x, b.z);
-        out.push({ id: b.id, x: n.x, y: n.y, vx: 0, vy: 0, ...(b.sunk ? { sunk: true } : {}) });
-      }
-      return out;
-    };
-
     /** Authority sonucu / tur değişiminde anında snap — lerp kaymasını önler */
     let forceSnap = true;
     let inputLocked = false;
@@ -665,7 +635,6 @@ export function BilliardsGame(props: GameProps) {
     let localTurnOverride: number | null = null;
     let localCueInHandOverride: boolean | null = null;
     let lastSyncedTurn = Number(propsRef.current.session.state.turn ?? 0);
-    let waitingBallsFingerprint = '';
 
     const lockInput = () => {
       inputLocked = true;
@@ -683,10 +652,13 @@ export function BilliardsGame(props: GameProps) {
       for (const b of stateBalls) {
         const body = bodies.get(b.id);
         if (!body) continue;
-        body.tx = (b.x - 0.5) * W;
-        body.tz = (b.y - 0.5) * D;
+        const at = fromNorm(b.x, b.y);
+        body.tx = at.x;
+        body.tz = at.z;
+        const wasSunk = body.sunk;
         body.sunk = Boolean(b.sunk);
-        if (snap || !snapped || body.sunk) {
+        // Cepten dönen top (faul sonrası beyaz) masada kaymasın, yerinde belirsin
+        if (snap || !snapped || body.sunk || wasSunk) {
           body.x = body.tx;
           body.z = body.tz;
         }
@@ -701,85 +673,32 @@ export function BilliardsGame(props: GameProps) {
       const st = propsRef.current.session.state;
       const p = propsRef.current;
       const stateBalls = parseBalls(st.balls) ?? defaultBalls();
-      const ballsFp = stateBalls
-        .map((b) => `${b.id}:${b.x.toFixed(3)},${b.y.toFixed(3)},${b.sunk ? 1 : 0}`)
-        .join('|');
       const sunkMismatch = stateBalls.some((b) => b.sunk !== bodies.get(b.id)?.sunk);
       const posDrift = stateBalls.some((b) => {
         const body = bodies.get(b.id);
         if (!body || b.sunk || body.sunk) return false;
-        const tx = (b.x - 0.5) * W;
-        const tz = (b.y - 0.5) * D;
-        return Math.hypot(body.x - tx, body.z - tz) > 0.08;
+        const at = fromNorm(b.x, b.y);
+        return Math.hypot(body.x - at.x, body.z - at.z) > 0.08;
       });
       const shotClear = !st.shot;
       const shotActive = Boolean(st.shot);
-      // Otorite vuruşu bitirdi (shot temiz + yeni balls) veya sapma görüldü
-      const authorityTimedOut =
-        waitingAuthority &&
-        waitingAuthoritySince > 0 &&
-        performance.now() - waitingAuthoritySince > WAITING_AUTHORITY_MS;
-      const ballsChangedWhileWaiting =
-        waitingAuthority &&
-        waitingBallsFingerprint !== '' &&
-        ballsFp !== waitingBallsFingerprint;
-      const authorityArrived =
-        waitingAuthority &&
-        (ballsChangedWhileWaiting ||
-          sunkMismatch ||
-          posDrift ||
-          (shotClear && ballsChangedWhileWaiting) ||
-          (shotClear && !shotActive && performance.now() - waitingAuthoritySince > 400) ||
-          authorityTimedOut);
+      // Kendi vuruşum oynuyor ya da sonucu yolda: state henüz eski, topları geri sarma
+      if (patchPending || (simulating && isLocalAuthority)) return;
 
-      // Güvenlik: kilit 2.5s+ açık kalmasın (sıra değişimi / CAS yarışı)
-      if (
-        inputLocked &&
-        inputLockedSince > 0 &&
-        performance.now() - inputLockedSince > 2500 &&
-        !simulating
-      ) {
-        patchPending = false;
-        unlockInput(true);
-      }
-
-      // İzleyici / rakip: vuruş sürerken otorite ara snapshot → yerel predict’i bırak, balls’a uy
-      if (simulating && !isLocalAuthority && shotActive && !waitingAuthority) {
-        for (const b of bodies.values()) {
-          b.vx = 0;
-          b.vz = 0;
+      // Rakibin vuruşu: fizik deterministik, yerelde sonuna kadar oynat.
+      // Vuruş state'ten kalkınca (sonuç geldi) oynatma bitiminde son konuma otur.
+      if (simulating || waitingResult) {
+        if (parseShot(st.shot)?.id === playingShotId) return;
+        if (simulating) {
+          if (!resultReadyAt) resultReadyAt = performance.now();
+          return;
         }
-        applyBallsState(stateBalls, posDrift || sunkMismatch || forceSnap);
+        waitingResult = false;
+        lastSyncedTurn = Number(st.turn ?? 0);
+        applyBallsState(stateBalls, false);
         forceSnap = false;
-        pendingSync = false;
         return;
       }
-
-      // Rakip / izleyici: otorite balls gelince yerel sim'i kes
-      if ((simulating && !isLocalAuthority) || waitingAuthority) {
-        if (authorityArrived || (!waitingAuthority && (sunkMismatch || posDrift))) {
-          simulating = false;
-          waitingAuthority = false;
-          waitingAuthoritySince = 0;
-          waitingBallsFingerprint = '';
-          isLocalAuthority = false;
-          shotOwner = null;
-          forceSnap = true;
-          if (authorityTimedOut) unlockInput();
-        } else if (shotActive && (posDrift || sunkMismatch)) {
-          // Final gelmeden ara düzeltme
-          applyBallsState(stateBalls, true);
-          pendingSync = false;
-          return;
-        } else {
-          pendingSync = true;
-          return;
-        }
-      } else if (simulating) {
-        pendingSync = true;
-        return;
-      }
-      pendingSync = false;
       const turnNow = Number(st.turn ?? 0);
       const turnChanged = turnNow !== lastSyncedTurn;
       // Sıra değişti ama shot hâlâ state’te (yarış): topları uygula; kilidi de çöz
@@ -805,7 +724,6 @@ export function BilliardsGame(props: GameProps) {
       const myIdx = p.userId ? p.session.playerIds.indexOf(p.userId) : -1;
       if (
         inputLocked &&
-        !simulating &&
         shotClear &&
         myIdx >= 0 &&
         myIdx === turnNow % nPlayers
@@ -848,7 +766,8 @@ export function BilliardsGame(props: GameProps) {
       return idx >= 0 && idx === turn % n;
     };
 
-    const resolveRules = (_outBalls: Ball[]) => {
+    const resolveRules = () => {
+      const { firstHitId, sunk: sunkThisShot } = trace;
       const p = propsRef.current;
       const shooterId = shotOwner ?? p.userId ?? '';
       const players = p.session.playerIds;
@@ -964,26 +883,49 @@ export function BilliardsGame(props: GameProps) {
       };
     };
 
+    /**
+     * Hamleler sırayla gider: iki yama aynı anda yola çıkarsa ikisi de aynı sürümü bekler,
+     * biri 409 ile düşer. Düşen vuruş sonucuysa sıra hiç değişmez ve masa kilitlenir.
+     */
+    let sendQueue: Promise<unknown> = Promise.resolve();
+    let disposed = false;
+    /** `stillValid` false dönerse (oturum sıfırlandı vb.) yeniden denenmez */
+    const send = (state: Record<string, unknown>, stillValid: () => boolean): Promise<boolean> => {
+      const attempt = async () => {
+        for (let i = 0; ; i++) {
+          const ok = await propsRef.current.onPatch(state).catch(() => false);
+          if (ok) return true;
+          const wait = PATCH_RETRY_MS[i];
+          if (wait === undefined) return false;
+          await new Promise((r) => window.setTimeout(r, wait));
+          if (disposed || !stillValid()) return false;
+        }
+      };
+      const run = sendQueue.then(attempt);
+      sendQueue = run.catch(() => undefined);
+      return run;
+    };
+    const currentTurn = () => Number(propsRef.current.session.state.turn ?? 0);
+    const currentShotId = () => parseShot(propsRef.current.session.state.shot)?.id ?? null;
+    /** Son vuruşum sunucuya ulaştı mı */
+    let shotSent: Promise<boolean> = Promise.resolve(false);
+
     const finishShot = () => {
       simulating = false;
       if (!isLocalAuthority) {
-        // Otorite sonucu gelene kadar bekle — eski toplara geri alma (rollback) yapma
-        waitingAuthority = true;
-        waitingAuthoritySince = performance.now();
-        waitingBallsFingerprint = (
-          parseBalls(propsRef.current.session.state.balls) ?? defaultBalls()
-        )
-          .map((b) => `${b.id}:${b.x.toFixed(3)},${b.y.toFixed(3)},${b.sunk ? 1 : 0}`)
-          .join('|');
-        isLocalAuthority = false;
+        // Vuranın sonucu gelene kadar toplar durduğu yerde beklesin
+        waitingResult = true;
+        for (const b of bodies.values()) {
+          b.vx = 0;
+          b.vz = 0;
+          b.tx = b.x;
+          b.tz = b.z;
+        }
         shotOwner = null;
-        pendingSync = true;
+        if (resultReadyAt) sync();
         return;
       }
-      waitingAuthority = false;
-      waitingAuthoritySince = 0;
-      const out = exportBalls();
-      const patch = resolveRules(out);
+      const patch = resolveRules();
       isLocalAuthority = false;
       shotOwner = null;
       if (!patch) {
@@ -997,23 +939,34 @@ export function BilliardsGame(props: GameProps) {
       localCueInHandOverride = Boolean(patch.cueInHand);
       patchPending = true;
       lockInput();
-      forceSnap = true;
       applyBallsState(patch.balls as Ball[], true);
       setBusy(true);
-      const patchStarted = performance.now();
-      void propsRef.current
-        .onPatch(patch)
-        .catch(() => {
-          // Patch fail (CAS/authority) — kilidi aç ki masa donmasın
-          patchPending = false;
-          unlockInput(true);
-        })
-        .finally(() => {
+      const shotId = playingShotId;
+      const turnAtShot = currentTurn();
+      void shotSent
+        .then((shotKnown) =>
+          send(
+            patch,
+            () => currentTurn() === turnAtShot && (!shotKnown || currentShotId() === shotId),
+          ),
+        )
+        .then((ok) => {
+          if (disposed) return;
           patchPending = false;
           setBusy(false);
+          if (ok) {
+            // Yeni state render'ı sync'i çağırır; gelmezse kilit açık kalmasın
+            window.setTimeout(() => {
+              if (!disposed && inputLocked && !patchPending) {
+                unlockInput(true);
+                sync();
+              }
+            }, 1500);
+            return;
+          }
+          // Gönderilemedi — sunucudaki masaya dön ki oyun donmasın
           forceSnap = true;
-          // Geç gelen yanıt: kilit zaten güvenlikle açıldıysa tekrar kilitleme
-          if (performance.now() - patchStarted > 2800) unlockInput(true);
+          unlockInput(true);
           sync();
         });
     };
@@ -1022,23 +975,26 @@ export function BilliardsGame(props: GameProps) {
       if (simulating) return;
       const cue = bodies.get(0)!;
       if (cue.sunk) return;
-      const len = Math.hypot(shot.dx, shot.dz) || 1;
-      const dx = shot.dx / len;
-      const dz = shot.dz / len;
-      const pw = Math.min(1, Math.max(0.1, shot.power));
+      // Kayma animasyonu bitmediyse hedef konumdan başla (iki istemci aynı noktadan)
+      for (const b of bodies.values()) {
+        b.x = b.tx;
+        b.z = b.tz;
+      }
       const groupsNow = parseGroups(propsRef.current.session.state.groups);
       const pocketedNow = parsePocketed(propsRef.current.session.state.pocketed);
       const anyPocketed = Object.values(pocketedNow).some((arr) => (arr?.length ?? 0) > 0);
       const isBreak = !anyPocketed && Object.keys(groupsNow).length === 0;
-      const speed = (3 + pw * 10) * (isBreak ? 1.45 : 1);
-      cue.vx = dx * speed;
-      cue.vz = dz * speed;
+      trace = billiardsBeginShot(bodies.values(), shot, isBreak);
+      for (const b of bodies.values()) {
+        b.px = b.x;
+        b.pz = b.z;
+      }
       simulating = true;
-      waitingAuthority = false;
-      waitingAuthoritySince = 0;
-      simTime = 0;
-      firstHitId = null;
-      sunkThisShot = [];
+      waitingResult = false;
+      resultReadyAt = 0;
+      playingShotId = shot.id;
+      simSteps = 0;
+      simAcc = 0;
       shotOwner = shot.by;
       isLocalAuthority = authority;
       aimLine.visible = false;
@@ -1054,176 +1010,61 @@ export function BilliardsGame(props: GameProps) {
 
     applyShotRef.current = (shot: Shot) => {
       const me = propsRef.current.userId;
-      startShot(shot, Boolean(me && shot.by === me));
+      const mine = Boolean(me && shot.by === me);
+      if (!mine) {
+        // Önceki oynatma sürüyorsa bırak; bu vuruş state'teki masadan başlar
+        simulating = false;
+        waitingResult = false;
+        const stateBalls = parseBalls(propsRef.current.session.state.balls);
+        if (stateBalls) applyBallsState(stateBalls, true);
+      }
+      startShot(shot, mine);
     };
 
-    const integrate = (h: number) => {
-      const list = [...bodies.values()].filter((b) => !b.sunk);
-      for (const b of list) {
-        b.x += b.vx * h;
-        b.z += b.vz * h;
-        const sp = Math.hypot(b.vx, b.vz);
-        if (sp > 0) {
-          const ns = Math.max(0, sp - 2.5 * h);
-          b.vx *= ns / sp;
-          b.vz *= ns / sp;
+    const shotSounds: BilliardPhysicsEvents = {
+      onPot: () => GameAudio.pot(),
+      onCushion: () => GameAudio.cushion(),
+      onCollide: () => GameAudio.collide(),
+    };
+
+    /** `seconds` kadar oynat; top kalmadıysa vuruşu bitir */
+    const advanceShot = (seconds: number, events: BilliardPhysicsEvents) => {
+      simAcc += seconds;
+      while (simAcc >= BILLIARDS_STEP) {
+        simAcc -= BILLIARDS_STEP;
+        for (const b of bodies.values()) {
+          b.px = b.x;
+          b.pz = b.z;
         }
-        if (sp > 0.001) rollMesh(b, b.vx * h, b.vz * h);
-        // En yakın cep + ağız
-        let nearPocket = false;
-        let bestPx = 0;
-        let bestPz = 0;
-        let bestPd = Infinity;
-        for (const [px, pz] of POCKETS) {
-          const pd = Math.hypot(b.x - px, b.z - pz);
-          if (pd < bestPd) {
-            bestPd = pd;
-            bestPx = px;
-            bestPz = pz;
-          }
-          if (inPocketMouth(b.x, b.z, px, pz)) nearPocket = true;
-        }
-        const spd = Math.hypot(b.vx, b.vz);
-        const toward =
-          bestPd > 1e-4
-            ? ((bestPx - b.x) * b.vx + (bestPz - b.z) * b.vz) / (bestPd * Math.max(spd, 1e-4))
-            : 1;
-        // Yastık çizgisinin ötesi = delik ağzı — köşede sıkışmayı kes
-        const pastRail = Math.abs(b.x) > HX - R * 0.35 || Math.abs(b.z) > HZ - R * 0.35;
-        const inMouth = inPocketMouth(b.x, b.z, bestPx, bestPz);
-        const shouldSink =
-          inMouth &&
-          (bestPd < POCKET_SINK ||
-            (pastRail && bestPd < (isSidePocket(bestPx) ? SIDE_MOUTH_X : CORNER_MOUTH) * 0.98) ||
-            (bestPd < POCKET_R * 0.98 && (spd < 1.5 || toward > 0.2)));
-        if (shouldSink) {
-          // İzleyici / rakip: batmayı otorite state'ine bırak (yanlış pot görüntüsü olmasın)
-          if (!isLocalAuthority) {
-            b.vx *= 0.85;
-            b.vz *= 0.85;
-            if (toward > 0 && bestPd > 1e-4) {
-              b.vx += ((bestPx - b.x) / bestPd) * 1.5 * h;
-              b.vz += ((bestPz - b.z) / bestPd) * 1.5 * h;
-            }
-            syncBallVisual(b, Math.max(0.06, R - (1 - bestPd / Math.max(POCKET_R, 1e-4)) * 0.25));
-            continue;
-          }
-          b.sunk = true;
-          b.vx = 0;
-          b.vz = 0;
-          b.x = bestPx;
-          b.z = bestPz;
-          hideSunk(b);
-          if (!sunkThisShot.includes(b.id)) sunkThisShot.push(b.id);
-          GameAudio.pot();
-          continue;
-        }
-        if (!nearPocket) {
-          if (b.x > HX - R) {
-            b.x = HX - R;
-            if (b.vx > 0.2) GameAudio.cushion();
-            b.vx = -Math.abs(b.vx) * 0.8;
-          } else if (b.x < -HX + R) {
-            b.x = -HX + R;
-            if (b.vx < -0.2) GameAudio.cushion();
-            b.vx = Math.abs(b.vx) * 0.8;
-          }
-          if (b.z > HZ - R) {
-            b.z = HZ - R;
-            if (b.vz > 0.2) GameAudio.cushion();
-            b.vz = -Math.abs(b.vz) * 0.8;
-          } else if (b.z < -HZ + R) {
-            b.z = -HZ + R;
-            if (b.vz < -0.2) GameAudio.cushion();
-            b.vz = Math.abs(b.vz) * 0.8;
-          }
-          b.x = Math.max(-HX - 0.02, Math.min(HX + 0.02, b.x));
-          b.z = Math.max(-HZ - 0.02, Math.min(HZ + 0.02, b.z));
-          syncBallVisual(b, R);
-        } else {
-          // Ağızda: yastık yok; kenarda dönmeyi kes — deliğe doğru sönümle
-          if (bestPd < POCKET_R * 1.15 && spd > 0.05) {
-            b.vx *= 0.92;
-            b.vz *= 0.92;
-            if (toward > 0) {
-              b.vx += ((bestPx - b.x) / bestPd) * 2.2 * h;
-              b.vz += ((bestPz - b.z) / bestPd) * 2.2 * h;
-            }
-          }
-          // Cep bölgesinden çok dışarı kaçmasın (köşe sıkışması yok)
-          const lim = isSidePocket(bestPx) ? SIDE_MOUTH_Z : CORNER_MOUTH;
-          const ox = b.x - bestPx;
-          const oz = b.z - bestPz;
-          const od = Math.hypot(ox, oz);
-          if (od > lim && od > 1e-6) {
-            b.x = bestPx + (ox / od) * lim;
-            b.z = bestPz + (oz / od) * lim;
-          }
-          const pd = Math.hypot(b.x - bestPx, b.z - bestPz);
-          const dropT =
-            pd < POCKET_SINK * 1.3 ? Math.max(0, 1 - pd / (POCKET_SINK * 1.3)) : 0;
-          syncBallVisual(b, R - dropT * dropT * 0.4);
+        billiardsStep(bodies.values(), trace, events);
+        simSteps++;
+        if (simSteps >= BILLIARDS_MAX_STEPS || !billiardsMoving(bodies.values())) {
+          finishShot();
+          return;
         }
       }
-      const nearestPocket = (x: number, z: number) => {
-        let best = Infinity;
-        let bx = 0;
-        let bz = 0;
-        for (const [px, pz] of POCKETS) {
-          const d = Math.hypot(x - px, z - pz);
-          if (d < best) {
-            best = d;
-            bx = px;
-            bz = pz;
-          }
+    };
+
+    /** Sekme gizlenince rAF durur; vuruş yarım kalıp rakibi bekletmesin */
+    const onHidden = () => {
+      if (document.hidden && simulating) advanceShot(BILLIARDS_MAX_STEPS * BILLIARDS_STEP, {});
+    };
+    document.addEventListener('visibilitychange', onHidden);
+
+    const drawMoving = () => {
+      const alpha = simAcc / BILLIARDS_STEP;
+      for (const b of bodies.values()) {
+        if (b.sunk) {
+          hideSunk(b);
+          continue;
         }
-        return { d: best, px: bx, pz: bz };
-      };
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const a = list[i]!;
-          const c = list[j]!;
-          if (a.sunk || c.sunk) continue;
-          const dx = c.x - a.x;
-          const dz = c.z - a.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist >= 2 * R || dist < 1e-6) continue;
-          const nx = dx / dist;
-          const nz = dz / dist;
-          const overlap = (2 * R - dist) / 2;
-          a.x -= nx * overlap;
-          a.z -= nz * overlap;
-          c.x += nx * overlap;
-          c.z += nz * overlap;
-          const clampBall = (b: Body) => {
-            const n = nearestPocket(b.x, b.z);
-            if (inPocketMouth(b.x, b.z, n.px, n.pz)) {
-              const lim = isSidePocket(n.px) ? SIDE_MOUTH_Z : CORNER_MOUTH;
-              if (n.d > lim && n.d > 1e-6) {
-                b.x = n.px + ((b.x - n.px) / n.d) * lim;
-                b.z = n.pz + ((b.z - n.pz) / n.d) * lim;
-              }
-              return;
-            }
-            b.x = Math.max(-HX + R * 0.05, Math.min(HX - R * 0.05, b.x));
-            b.z = Math.max(-HZ + R * 0.05, Math.min(HZ - R * 0.05, b.z));
-          };
-          clampBall(a);
-          clampBall(c);
-          // İlk temas — vrel koşulundan bağımsız (yanlış top faul kaçmasın)
-          if (firstHitId === null) {
-            if (a.id === 0) firstHitId = c.id;
-            else if (c.id === 0) firstHitId = a.id;
-          }
-          const vrel = (a.vx - c.vx) * nx + (a.vz - c.vz) * nz;
-          if (vrel > 0) {
-            a.vx -= vrel * nx;
-            a.vz -= vrel * nz;
-            c.vx += vrel * nx;
-            c.vz += vrel * nz;
-            if (vrel > 0.25) GameAudio.collide();
-          }
-        }
+        const x = b.px + (b.x - b.px) * alpha;
+        const z = b.pz + (b.z - b.pz) * alpha;
+        rollMesh(b, x - b.mesh.position.x, z - b.mesh.position.z);
+        // Cebe yaklaşınca alçal
+        const { d } = nearestPocket(x, z);
+        const drop = Math.max(0, 1 - d / (POCKET_SINK * 1.35));
+        syncBallVisual(b, R - drop * drop * 0.35, x, z);
       }
     };
 
@@ -1248,7 +1089,7 @@ export function BilliardsGame(props: GameProps) {
       aimCueLine.visible = show;
       // Kilit / sim / patch sırasında wait — sıra gelince crosshair
       if (show || (inHand && mine && !w)) dom.style.cursor = 'crosshair';
-      else if (simulating || inputLocked || patchPending || waitingAuthority)
+      else if (simulating || inputLocked || patchPending || waitingResult)
         dom.style.cursor = 'wait';
       else dom.style.cursor = 'default';
       if (!show) {
@@ -1321,58 +1162,16 @@ export function BilliardsGame(props: GameProps) {
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const now = performance.now();
-      const dt = Math.min(0.033, (now - last) / 1000);
+      const elapsed = (now - last) / 1000;
+      const dt = Math.min(0.033, elapsed);
       last = now;
       if (simulating) {
-        simTime += dt;
-        // Sabit adım — istemciler arası fizik sapmasını azaltır
-        const fixed = 1 / 120;
-        let acc = dt;
-        let steps = 0;
-        while (acc > 0 && steps < 24) {
-          const h = Math.min(fixed, acc);
-          integrate(h);
-          acc -= h;
-          steps++;
-        }
-        for (const b of bodies.values()) {
-          if (b.sunk) {
-            hideSunk(b);
-            continue;
-          }
-          // Düşük Y'yi taşıma — çarpışma sonrası masadan fırlama illüzyonu olmasın
-          let y = R;
-          let pd = Infinity;
-          for (const [px, pz] of POCKETS) {
-            pd = Math.min(pd, Math.hypot(b.x - px, b.z - pz));
-          }
-          if (pd < POCKET_SINK * 1.35) {
-            const dropT = Math.max(0, 1 - pd / (POCKET_SINK * 1.35));
-            y = R - dropT * dropT * 0.35;
-          }
-          syncBallVisual(b, y);
-        }
-        let moving = false;
-        for (const b of bodies.values()) {
-          if (!b.sunk && Math.hypot(b.vx, b.vz) > 0.06) moving = true;
-        }
-        // Otorite: ara snapshot — izleyici final’den önce aynı yolda kalsın
-        if (
-          isLocalAuthority &&
-          moving &&
-          !midShotSnapBusy &&
-          now - lastMidShotSnapAt >= MID_SHOT_SNAPSHOT_MS
-        ) {
-          lastMidShotSnapAt = now;
-          midShotSnapBusy = true;
-          void propsRef.current
-            .onPatch({ balls: exportBallsLive() })
-            .catch(() => undefined)
-            .finally(() => {
-              midShotSnapBusy = false;
-            });
-        }
-        if (!moving || simTime > 14) finishShot();
+        // İzleyici geride kaldıysa (sonuç çoktan geldi) yetişsin
+        const late = resultReadyAt ? now - resultReadyAt : 0;
+        const rate = late > VIEWER_CATCH_UP_AFTER_MS ? 2 : 1;
+        if (late > VIEWER_GIVE_UP_AFTER_MS) finishShot();
+        else advanceShot(Math.min(MAX_FRAME_S, elapsed) * rate, shotSounds);
+        if (simulating) drawMoving();
       } else {
         // Snap sonrası lerp yok; yalnızca küçük düzeltme (opsiyonel yumuşaklık)
         const k = forceSnap ? 1 : Math.min(1, dt * 14);
@@ -1465,10 +1264,9 @@ export function BilliardsGame(props: GameProps) {
       lastShotIdRef.current = shot.id;
       startShot(shot, true);
       setBusy(true);
-      void p
-        .onPatch({ shot })
-        .catch(() => undefined)
-        .finally(() => setBusy(false));
+      const turnAtShot = currentTurn();
+      shotSent = send({ shot }, () => currentTurn() === turnAtShot);
+      void shotSent.then(() => setBusy(false));
     };
 
     const onMove = (e: PointerEvent) => {
@@ -1556,10 +1354,11 @@ export function BilliardsGame(props: GameProps) {
           b.id === 0 ? { ...b, x: n.x, y: n.y, sunk: false } : b,
         );
         setBusy(true);
-        void p
-          .onPatch({ balls: out, cueInHand: false, shot: null })
-          .catch(() => undefined)
-          .finally(() => setBusy(false));
+        const turnAtPlace = currentTurn();
+        void send(
+          { balls: out, cueInHand: false, shot: null },
+          () => currentTurn() === turnAtPlace,
+        ).then(() => setBusy(false));
         return;
       }
       if (!charging) return;
@@ -1576,6 +1375,8 @@ export function BilliardsGame(props: GameProps) {
     dom.addEventListener('contextmenu', onContext);
 
     return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onHidden);
       cancelAnimationFrame(raf);
       camRo.disconnect();
       dom.removeEventListener('pointermove', onMove);

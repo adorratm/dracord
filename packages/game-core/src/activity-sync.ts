@@ -69,3 +69,15 @@ export function billiardsValidateShotPatch(
   }
   return { ok: true, shot };
 }
+
+/**
+ * Socket ve HTTP yanıtları sıra dışı gelebilir: aynı oturumun eski sürümü yenisini ezmesin.
+ * (Ezerse masa geriye sarar ve sonraki hamle CAS çakışmasına düşer.)
+ */
+export function activityNewerSession<T extends { id: string; stateVersion?: number }>(
+  current: T | null,
+  incoming: T,
+): T {
+  if (!current || current.id !== incoming.id) return incoming;
+  return (incoming.stateVersion ?? 0) < (current.stateVersion ?? 0) ? current : incoming;
+}

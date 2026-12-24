@@ -14,6 +14,7 @@ import { TavlaGame } from '@/components/activities/games/TavlaGame';
 import { TriviaGame } from '@/components/activities/games/TriviaGame';
 import { WordsGame } from '@/components/activities/games/WordsGame';
 import { WatchPartyRoom } from '@/components/activities/games/WatchPartyRoom';
+import { activityNewerSession } from '@dracord/game-core';
 import { GameAudio } from '@/lib/game-audio';
 import { ActivityStageShell } from '@/components/activities/ActivityStageShell';
 import { trackGameJoin } from '@/lib/analytics';
@@ -311,12 +312,12 @@ function BuiltinActivityChannelView({
     const onUpsert = (payload: ActivitySessionDto) => {
       if (payload.channelId !== channelId) return;
       if (payload.status === 'ended') setSession(null);
-      else setSession(payload);
+      else setSession((cur) => activityNewerSession(cur, payload));
     };
     const onLeave = (payload: ActivitySessionDto) => {
       if (payload.channelId !== channelId) return;
       if (payload.status === 'ended') setSession(null);
-      else setSession(payload);
+      else setSession((cur) => activityNewerSession(cur, payload));
     };
     sock.on(SocketEvents.ACTIVITY_UPSERT, onUpsert);
     sock.on(SocketEvents.ACTIVITY_STATE, onUpsert);
@@ -415,19 +416,24 @@ function BuiltinActivityChannelView({
   };
 
   const patch = useCallback(
-    async (state: Record<string, unknown>) => {
+    async (state: Record<string, unknown>): Promise<boolean> => {
       const id = sessionIdRef.current;
-      if (!id) return;
+      if (!id) return false;
       try {
         const s = await client.patchActivityState(id, state, {
           expectedVersion: sessionVersionRef.current,
         });
-        setSession(s);
+        // Render beklenmeden gelen sıradaki yama yeni sürümle gitsin
+        sessionVersionRef.current = s.stateVersion ?? sessionVersionRef.current;
+        setSession((cur) => activityNewerSession(cur, s));
+        setError(null);
+        return true;
       } catch (e) {
         const conflict = getActivityConflictSession(e);
         if (conflict) {
-          setSession(conflict);
-          return;
+          sessionVersionRef.current = conflict.stateVersion ?? sessionVersionRef.current;
+          setSession((cur) => activityNewerSession(cur, conflict));
+          return false;
         }
         setError(errMsg(e, 'Durum güncellenemedi'));
         void refresh();

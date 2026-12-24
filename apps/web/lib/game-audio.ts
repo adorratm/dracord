@@ -4,6 +4,8 @@ import { setDealerVoiceMuted, setDealerVoiceVolume } from './dealer-voice';
 
 const STORAGE_MUTE = 'dracord.gameAudio.muted';
 const STORAGE_VOL = 'dracord.gameAudio.volume';
+/** Bu kadar geciken efekt artık çalınmaz */
+const STALE_SOUND_MS = 250;
 
 let ctx: AudioContext | null = null;
 let muted = false;
@@ -92,7 +94,10 @@ function withAudio(play: (ac: AudioContext) => void) {
     play(ac);
     return;
   }
+  // Henüz jest yoksa resume() ilk tıklamaya kadar bekler; biriken sesler o an topluca patlamasın
+  const askedAt = performance.now();
   void ac.resume().then(() => {
+    if (performance.now() - askedAt > STALE_SOUND_MS) return;
     if (ac.state === 'running' && !muted && volume > 0.001) play(ac);
   });
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivityKind, ActivitySessionDto, ChannelSummary, PublicUser } from '@dracord/types';
 import { DRACORD_BOT_USER_ID } from '@dracord/types';
 import { getActivityConflictSession, SocketEvents } from '@dracord/sdk';
+import { activityNewerSession } from '@dracord/game-core';
 import { ActivityLobby, MemberList, type MemberListGroup } from '@dracord/ui';
 import { BilliardsGame } from '../../../web/components/activities/games/BilliardsGame';
 import { BlackjackGame } from '../../../web/components/activities/games/BlackjackGame';
@@ -167,12 +168,12 @@ export function ActivityPanel({
     const onUpsert = (payload: ActivitySessionDto) => {
       if (payload.channelId !== channelId) return;
       if (payload.status === 'ended') setSession(null);
-      else setSession(payload);
+      else setSession((cur) => activityNewerSession(cur, payload));
     };
     const onLeave = (payload: ActivitySessionDto) => {
       if (payload.channelId !== channelId) return;
       if (payload.status === 'ended') setSession(null);
-      else setSession(payload);
+      else setSession((cur) => activityNewerSession(cur, payload));
     };
     sock.on(SocketEvents.ACTIVITY_UPSERT, onUpsert);
     sock.on(SocketEvents.ACTIVITY_STATE, onUpsert);
@@ -207,24 +208,27 @@ export function ActivityPanel({
     session && session.playerIds.length < session.minPlayers && session.status !== 'ended',
   );
 
-  const patch = async (state: Record<string, unknown>) => {
+  const patch = async (state: Record<string, unknown>): Promise<boolean> => {
     const id = sessionIdRef.current;
-    if (!id) return;
+    if (!id) return false;
     setBusy(true);
     try {
       const next = await client.patchActivityState(id, state, {
         expectedVersion: sessionVersionRef.current,
       });
       sessionVersionRef.current = next.stateVersion ?? sessionVersionRef.current;
-      setSession(next);
+      setSession((cur) => activityNewerSession(cur, next));
+      setError(null);
+      return true;
     } catch (e) {
       const conflict = getActivityConflictSession(e);
       if (conflict) {
         sessionVersionRef.current = conflict.stateVersion ?? sessionVersionRef.current;
-        setSession(conflict);
-        return;
+        setSession((cur) => activityNewerSession(cur, conflict));
+        return false;
       }
       setError(errMsg(e, 'Durum güncellenemedi'));
+      return false;
     } finally {
       setBusy(false);
     }

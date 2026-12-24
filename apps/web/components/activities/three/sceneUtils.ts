@@ -6,7 +6,8 @@ export type GameProps = {
   session: ActivitySessionDto;
   userId: string | undefined;
   canPlay: boolean;
-  onPatch: (state: Record<string, unknown>) => Promise<void>;
+  /** true: sunucu kabul etti · false: sürüm çakıştı / gönderilemedi (güncel oturum yüklendi) */
+  onPatch: (state: Record<string, unknown>) => Promise<boolean>;
   /** userId → görünen ad (sunucu üyeleri / ses katılımcıları) */
   nameByUserId?: Record<string, string>;
   /** Masadan / aktiviteden ayrıl */
