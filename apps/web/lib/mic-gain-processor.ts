@@ -2,6 +2,9 @@ import type { TrackProcessor, ProcessorOptions } from 'livekit-client';
 import { Track } from 'livekit-client';
 import { softVolumeCurve } from '@/lib/voice-settings';
 
+/** Bunun altındaki paylaşılan bağlam tizleri keser */
+const MIN_SHARED_RATE = 44_100;
+
 /**
  * Mikrofon: headroom’lu gain → yumuşak compressor → hafif makeup.
  * AudioContext örnekleme hızı track ile hizalanır — uyumsuzluk robotik sese yol açar.
@@ -79,13 +82,14 @@ export class MicGainProcessor implements TrackProcessor<Track.Kind.Audio> {
   }
 
   private async setup(opts: ProcessorOptions<Track.Kind.Audio>) {
-    if (opts.audioContext) {
+    // Oda bağlamı hoparlörün hızında çalışır; telefon modundaki Bluetooth'ta 16 kHz olup sesi boğuyor
+    if (opts.audioContext && opts.audioContext.sampleRate >= MIN_SHARED_RATE) {
       this.audioContext = opts.audioContext;
       this.ownsContext = false;
     } else {
       const trackRate = opts.track.getSettings?.().sampleRate;
       const sampleRate =
-        typeof trackRate === 'number' && trackRate >= 16000 && trackRate <= 96000
+        typeof trackRate === 'number' && trackRate >= MIN_SHARED_RATE && trackRate <= 96000
           ? trackRate
           : 48000;
       try {

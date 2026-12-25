@@ -40,6 +40,7 @@ import {
 import { API_URL } from '../config';
 import {
   loadVoiceAudioSettings,
+  audioBitrateToMaxBitrate,
   normalizeBitrateKbps,
   normalizeScreenShareFps,
   normalizeScreenShareResolution,
@@ -91,7 +92,7 @@ import { SocketEvents, connectVoiceWithFallback, voiceUrlCandidates } from '@dra
 import type { VoiceStatePayload, VoiceTakeoverPayload } from '@dracord/types';
 import { useAuth } from '../auth';
 import { watchMicSilence } from './mic-silence';
-import { applyVoiceClarity, type VoiceClarity } from './voice-clarity';
+import { createVoiceBoost, type VoiceBoost } from './voice-boost';
 import { createReceiveCheck } from './receive-check';
 import { loadDesktopParticipantVolumes } from './participant-volume-migration';
 
@@ -350,8 +351,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const rnnoiseRef = useRef<RnnoiseTrackProcessor | null>(null);
   const stopMicWatchRef = useRef<(() => void) | null>(null);
   const stopDuckingRef = useRef<(() => void) | null>(null);
-  /** Netleştirme düğümleri (ses elemanı başına) */
-  const clarityRef = useRef(new Map<HTMLMediaElement, VoiceClarity>());
+  /** %100 üstü yükseltme (ses elemanı başına) */
+  const boostRef = useRef(new Map<HTMLMediaElement, VoiceBoost>());
   /** Konuşanların ses elemanlarına kişi + genel seviyeyi uygula */
   const applyMicVolumes = useCallback(() => {
     const out = audioSettingsRef.current.outputVolume;
@@ -360,7 +361,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (!id || el.dataset.source !== Track.Source.Microphone) continue;
       const level = voiceLevel(out, participantVolumesRef.current[id] ?? 100, id);
       el.volume = Math.min(1, level);
-      clarityRef.current.get(el)?.setBoost(level);
+      boostRef.current.get(el)?.setGain(level);
     }
   }, []);
   const afkSilenceRef = useRef(false);
@@ -960,8 +961,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         el.remove();
       }
       attached.current = [];
-      for (const clarity of clarityRef.current.values()) clarity.release();
-      clarityRef.current.clear();
+      for (const boost of boostRef.current.values()) boost.release();
+      boostRef.current.clear();
       for (const [identity, track] of cameraTracksRef.current) {
         const el = cameraEls.current.get(identity);
         if (el) {
@@ -1084,7 +1085,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setVoiceOnOtherClient(false);
       setVoiceElsewherePlatform(null);
 
-      const room = new Room({ adaptiveStream: true, dynacast: true });
+      const room = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+        // Web ile aynı: ayardaki ses kalitesi; dtx sessizlikte yapay hışırtı ürettiği için kapalı
+        publishDefaults: {
+          audioPreset: { maxBitrate: audioBitrateToMaxBitrate(audioSettingsRef.current.audioBitrateKbps) },
+          dtx: false,
+        },
+      });
       roomRef.current = room;
       voiceChannelIdRef.current = channel.id;
       voiceGuildIdRef.current = guildId;
@@ -1121,9 +1130,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             }
           } else {
             if (participant.identity !== DRACORD_BOT_USER_ID) {
-              clarityRef.current.set(
+              boostRef.current.set(
                 el,
-                applyVoiceClarity(el, track.mediaStreamTrack, () => participant.isSpeaking),
+                createVoiceBoost(el, track.mediaStreamTrack, () => participant.isSpeaking),
               );
             }
             applyMicVolumes();
@@ -1136,8 +1145,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         const el = audioElements.get(track);
         if (el) {
           audioElements.delete(track);
-          clarityRef.current.get(el)?.release();
-          clarityRef.current.delete(el);
+          boostRef.current.get(el)?.release();
+          boostRef.current.delete(el);
           attached.current = attached.current.filter((x) => x !== el);
           el.srcObject = null;
           el.remove();
