@@ -155,6 +155,7 @@ export function Shell() {
   const [inviteCode, setInviteCode] = useState('');
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [memberActionError, setMemberActionError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(COLLAPSED_KEY);
@@ -879,6 +880,8 @@ export function Shell() {
         return [];
       }
 
+      const fail = (e: unknown) =>
+        setMemberActionError(e instanceof Error ? e.message : 'İşlem yapılamadı');
       const actions: MemberListAction[] = [];
       const chId = voiceChId ?? voice.voiceChannelId;
       const inLocalVoice =
@@ -1007,7 +1010,7 @@ export function Shell() {
           id: 'disconnect-voice',
           label: 'Odadan ayır',
           onSelect: () => {
-            void client.disconnectVoiceUser(chId, target.id);
+            void client.disconnectVoiceUser(chId, target.id).catch(fail);
           },
         });
       }
@@ -1017,9 +1020,10 @@ export function Shell() {
           label: 'Sunucudan at',
           danger: true,
           onSelect: () => {
-            void client.kickGuildMember(activeGuildId, target.id).then(() =>
-              client.getGuildMembers(activeGuildId).then(setMembers),
-            );
+            void client
+              .kickGuildMember(activeGuildId, target.id)
+              .then(() => client.getGuildMembers(activeGuildId).then(setMembers))
+              .catch(fail);
           },
         });
       }
@@ -1029,9 +1033,10 @@ export function Shell() {
           label: 'Yasakla',
           danger: true,
           onSelect: () => {
-            void client.banGuildMember(activeGuildId, target.id).then(() =>
-              client.getGuildMembers(activeGuildId).then(setMembers),
-            );
+            void client
+              .banGuildMember(activeGuildId, target.id)
+              .then(() => client.getGuildMembers(activeGuildId).then(setMembers))
+              .catch(fail);
           },
         });
       }
@@ -1041,7 +1046,7 @@ export function Shell() {
           label: 'Timeout (10 dk)',
           danger: true,
           onSelect: () => {
-            void client.timeoutGuildMember(activeGuildId, target.id, 10);
+            void client.timeoutGuildMember(activeGuildId, target.id, 10).catch(fail);
           },
         });
       }
@@ -1900,6 +1905,13 @@ export function Shell() {
 
       {activeGuildId && (
         <>
+        <Modal
+          open={Boolean(memberActionError)}
+          title="İşlem yapılamadı"
+          onClose={() => setMemberActionError(null)}
+        >
+          <p className="text-sm">{memberActionError}</p>
+        </Modal>
         <Modal open={subsOpen} title="Sunucu abonelikleri" onClose={() => setSubsOpen(false)} className="sm:max-w-2xl">
           <div className="max-h-[75vh] overflow-y-auto pr-1">{subsOpen && activeGuildId ? <SubscriptionsPanel client={client} guildId={activeGuildId} /> : null}</div>
         </Modal>

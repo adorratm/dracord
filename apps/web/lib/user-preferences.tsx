@@ -18,6 +18,7 @@ import {
 import { useAuth } from '@/components/AuthProvider';
 import { DEFAULT_CLIENT_SETTINGS, mergeClientSettings } from '@/lib/client-settings-defaults';
 import { configureUiTones } from '@/lib/sounds';
+import { useHydrated } from '@/hooks/useHydrated';
 
 const STORAGE_KEY = 'dracord.userPreferences.v1';
 
@@ -233,5 +234,9 @@ export function useUserPreferences(): PrefsContextValue {
   if (!ctx) {
     throw new Error('useUserPreferences PreferencesProvider içinde kullanılmalıdır');
   }
-  return ctx;
+  const hydrated = useHydrated();
+  return useMemo(
+    () => (hydrated ? ctx : { ...ctx, prefs: DEFAULT_PREFERENCES, ready: false }),
+    [hydrated, ctx],
+  );
 }

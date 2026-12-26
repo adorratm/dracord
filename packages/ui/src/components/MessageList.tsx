@@ -389,7 +389,7 @@ export function MessageItem({
     const set = new Set<string>();
     for (const a of message.attachments ?? []) set.add(a.url);
     for (const e of message.embeds ?? []) {
-      set.add(e.url);
+      // Sayfa bağlantısı mesajda tam görünsün; yalnız görselin kendi adresi gizlenir
       if (e.imageUrl) set.add(e.imageUrl);
     }
     if (sticker) {
@@ -399,7 +399,6 @@ export function MessageItem({
     return set;
   }, [message.attachments, message.embeds, message.content, sticker]);
   const onlyMediaUrls = contentIsOnlyMediaUrls(message.content, mediaUrls);
-  // Embed görünürse ham URL’yi gizle; aksi halde link tıklanabilir kalsın
   const hasVisibleEmbeds =
     !hideEmbeds &&
     !sticker &&
@@ -590,7 +589,7 @@ export function MessageItem({
             {!hidePlainContent && (
               <p className={cn('font-body-md text-body-md text-on-surface whitespace-pre-wrap break-words', sticker && 'mt-1')}>
                 {renderMessageContent(message.content, mentionNames, channelNames, {
-                  // Yalnızca görünür embed/ek varken URL’yi tekrardan gizle
+                  // Zaten görsel olarak duran adresi yazıyla tekrarlama
                   hideUrls: hasVisibleEmbeds || Boolean(message.attachments?.length)
                     ? mediaUrls
                     : undefined,

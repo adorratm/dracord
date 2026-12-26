@@ -29,6 +29,11 @@ const DEFAULT_IGNORE = [
 
 const MAX_PER_SESSION = 25;
 
+/** Sunucu yeniden başlarken dönen 502/503/504 istemci hatası değildir */
+function isServerUnavailable(err: Error | null): boolean {
+  return err?.name === 'ApiError' && ((err as Error & { status?: number }).status ?? 0) >= 502;
+}
+
 export function createErrorReporter(opts: ErrorReporterOptions) {
   const seen = new Set<string>();
   let sent = 0;
@@ -52,6 +57,7 @@ export function createErrorReporter(opts: ErrorReporterOptions) {
   const report = (err: unknown, extra?: { message?: string }) => {
     if (opts.disabled || sent >= MAX_PER_SESSION) return;
     const e = err instanceof Error ? err : null;
+    if (isServerUnavailable(e)) return;
     const message = (extra?.message ?? (e ? `${e.name}: ${e.message}` : String(err ?? ''))).slice(0, 1000);
     const stack = (e?.stack ?? '').slice(0, 6000);
     if (!message.trim() || ignore.some((r) => r.test(message) || r.test(stack))) return;

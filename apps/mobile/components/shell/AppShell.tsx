@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Pressable, Share, Text, View } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import type {
   CategoryDto,
@@ -1417,8 +1417,9 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     void client
       .createInvite(guildId)
       .then((inv) => {
-        void noticeDialog('Davet kodu', inv.code);
         setServerMenuOpen(false);
+        // Menü kapanmadan açılan paylaşım penceresi iOS'ta görünmüyor
+        setTimeout(() => void Share.share({ message: inv.url }).catch(() => undefined), 400);
       })
       .catch((e) =>
         void noticeDialog('Hata', e instanceof Error ? e.message : 'Davet oluşturulamadı'),

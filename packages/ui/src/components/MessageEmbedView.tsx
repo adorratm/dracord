@@ -33,6 +33,11 @@ export function MessageEmbedView({
   const actions = embed.actions ?? [];
   const embedHref = safeOpenUrl(embed.url, embed.title);
 
+  // Eski mesajlar: yalnız alan adını iki kez yazan boş kart
+  const hasOnlyHost =
+    !embed.description && !embed.imageUrl && !actions.length && (!embed.title || embed.title === embed.siteName);
+  if (hasOnlyHost && isHttpUrl(embed.url)) return null;
+
   return (
     <div
       className={cn(

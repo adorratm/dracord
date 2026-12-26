@@ -4,6 +4,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
@@ -1045,9 +1046,17 @@ export default function GuildSettingsScreen() {
               <Text style={primaryBtnText}>Davet oluştur</Text>
             </Pressable>
             {invite ? (
-              <Text selectable style={{ color: colors.primary, marginTop: 16 }}>
-                {invite.url || `https://dracord.com.tr/invite/${invite.code}`}
-              </Text>
+              <>
+                <Text selectable style={{ color: colors.primary, marginTop: 16, marginBottom: 12 }}>
+                  {invite.url}
+                </Text>
+                <Pressable
+                  style={primaryBtn}
+                  onPress={() => void Share.share({ message: invite.url }).catch(() => undefined)}
+                >
+                  <Text style={primaryBtnText}>Linki paylaş</Text>
+                </Pressable>
+              </>
             ) : null}
           </>
         )}

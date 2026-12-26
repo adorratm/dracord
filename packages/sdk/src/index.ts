@@ -48,7 +48,12 @@ function resolveDefaultBaseUrl(): string {
   return fromEnv || 'http://localhost:4000';
 }
 
-function formatApiError(status: number, text: string, body?: unknown): string {
+/** Paylaşılabilir tam davet adresi; eski sunucular yalnız `/invite/KOD` döndürür */
+export function absoluteInviteUrl(invite: Pick<GuildInviteDto, 'code' | 'url'>): string {
+  return /^https?:\/\//i.test(invite.url ?? '') ? invite.url : `https://dracord.com.tr/invite/${invite.code}`;
+}
+
+export function formatApiError(status: number, text: string, body?: unknown): string {
   const parsed =
     body && typeof body === 'object'
       ? (body as { message?: string | string[]; error?: string })
@@ -75,6 +80,9 @@ function formatApiError(status: number, text: string, body?: unknown): string {
     // ignore
   }
   if (status === 401) return 'Oturum süresi dolmuş veya geçersiz. Tekrar giriş yap.';
+  // Ara sunucu (Cloudflare/nginx) hata sayfası: kullanıcıya HTML gösterme
+  if (status >= 502) return `Dracord sunucusuna şu an ulaşılamıyor, birazdan tekrar dene (${status}).`;
+  if (/^\s*<(!doctype|html)/i.test(text)) return `Beklenmeyen sunucu yanıtı (HTTP ${status})`;
   return text || `HTTP ${status}`;
 }
 
@@ -671,10 +679,11 @@ export class DracordClient {
     guildId: string,
     opts?: { maxUses?: number | null; expiresInHours?: number | null },
   ): Promise<GuildInviteDto> {
-    return this.request(`/guilds/${guildId}/invites`, {
+    const invite = await this.request<GuildInviteDto>(`/guilds/${guildId}/invites`, {
       method: 'POST',
       body: JSON.stringify(opts ?? {}),
     });
+    return { ...invite, url: absoluteInviteUrl(invite) };
   }
 
   async joinInvite(code: string): Promise<GuildSummary> {

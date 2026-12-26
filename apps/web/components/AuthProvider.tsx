@@ -14,6 +14,7 @@ import {
 import { DracordClient } from '@dracord/sdk';
 import { getDracordClient } from '@/lib/client';
 import { browserE2eeManager } from '@dracord/ui';
+import { useHydrated } from '@/hooks/useHydrated';
 import {
   clearSession,
   getAccessToken,
@@ -324,5 +325,7 @@ export function useAuth(): AuthContextValue {
   if (!ctx) {
     throw new Error('useAuth AuthProvider içinde kullanılmalıdır');
   }
-  return ctx;
+  const hydrated = useHydrated();
+  // Bağlanma çiziminde sunucunun gördüğü (oturumsuz) hâli ver
+  return useMemo(() => (hydrated ? ctx : { ...ctx, user: null, ready: false }), [hydrated, ctx]);
 }

@@ -1289,7 +1289,8 @@ export class GuildsService {
       code: invite.code,
       guildId: invite.guildId,
       guildName,
-      url: `/invite/${invite.code}`,
+      // Tam adres: masaüstü ve mobil bunu olduğu gibi kopyalayıp paylaşır
+      url: `${(process.env.FRONTEND_URL || 'https://dracord.com.tr').replace(/\/$/, '')}/invite/${invite.code}`,
       maxUses: invite.maxUses,
       uses: invite.uses,
       expiresAt: invite.expiresAt?.toISOString() ?? null,

@@ -1,10 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { MessageEmbed } from '@dracord/types';
+import { assertPublicHost } from './public-host';
 
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 const MAX_EMBEDS = 3;
 const FETCH_TIMEOUT_MS = 3500;
 const MAX_BODY = 512_000;
+const MAX_REDIRECTS = 4;
 
 @Injectable()
 export class LinkPreviewService {
@@ -56,22 +58,11 @@ export class LinkPreviewService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'DracordBot/1.0 (+https://dracord.local)',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-      });
-      if (!res.ok) {
-        return { url, title: parsed.hostname, siteName: parsed.hostname };
-      }
+      const res = await this.fetchPublic(parsed, controller.signal);
+      // Yalnız alan adı yazan boş kart üretme; mesajdaki tam bağlantı yeterli
+      if (!res?.ok) return null;
       const ctype = res.headers.get('content-type') ?? '';
-      if (!ctype.includes('text/html') && !ctype.includes('application/xhtml')) {
-        return { url, title: parsed.hostname, siteName: parsed.hostname };
-      }
+      if (!ctype.includes('text/html') && !ctype.includes('application/xhtml')) return null;
       const buf = await res.arrayBuffer();
       const slice = buf.byteLength > MAX_BODY ? buf.slice(0, MAX_BODY) : buf;
       const html = new TextDecoder('utf-8').decode(slice);
@@ -81,7 +72,29 @@ export class LinkPreviewService {
     }
   }
 
-  private parseOg(url: string, html: string, fallbackHost: string): MessageEmbed {
+  /** Her yönlendirmede adresi yeniden denetler: iç ağdaki servisler önizlenemez */
+  private async fetchPublic(start: URL, signal: AbortSignal): Promise<Response | null> {
+    let target = start;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      await assertPublicHost(target);
+      const res = await fetch(target, {
+        method: 'GET',
+        redirect: 'manual',
+        signal,
+        headers: {
+          'User-Agent': 'DracordBot/1.0 (+https://dracord.com.tr)',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+      if (!location) return res;
+      await res.body?.cancel();
+      target = new URL(location, target);
+    }
+    return null;
+  }
+
+  private parseOg(url: string, html: string, fallbackHost: string): MessageEmbed | null {
     const meta = (prop: string): string | null => {
       const re = new RegExp(
         `<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']+)["'][^>]*>`,
@@ -106,6 +119,7 @@ export class LinkPreviewService {
         imageUrl = null;
       }
     }
+    if (!title && !description && !imageUrl) return null;
     const siteName = meta('og:site_name') ?? fallbackHost;
     return {
       url,
