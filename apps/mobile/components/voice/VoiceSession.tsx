@@ -149,15 +149,34 @@ type VoiceSessionApi = {
 
 const Ctx = createContext<VoiceSessionApi | null>(null);
 
-/** Mikrofon/uzak ses izine Mahalle kazancını uygula (RN'de livekit-client → react-native-webrtc `_setVolume`) */
-function applyTrackGain(track: RemoteTrack, owner: string | undefined, gains: Map<string, number> | null) {
+/**
+ * Uzak sesin düzeyi: sağırlaştırılmışsa 0, yoksa Mahalle kazancı (yayın sesine uygulanmaz).
+ * RN'de uzak sesi native katman çalar; `track.attach()` ÇAĞIRMA — `document` ister, telefonda yoktur
+ * ve hata `room.connect`i düşürür.
+ */
+function applyTrackGain(
+  track: RemoteTrack,
+  owner: string | undefined,
+  gains: Map<string, number> | null,
+  deafened: boolean,
+) {
   const t = track as unknown as { setVolume?: (v: number) => void; source?: Track.Source };
-  if (t.source === Track.Source.ScreenShareAudio || typeof t.setVolume !== 'function') return;
-  const g = owner && gains ? (gains.get(owner) ?? 1) : 1;
+  if (typeof t.setVolume !== 'function') return;
+  const spatial = owner && t.source !== Track.Source.ScreenShareAudio ? (gains?.get(owner) ?? 1) : 1;
   try {
-    t.setVolume(g);
-  } catch {
-    /* native ses yok */
+    t.setVolume(deafened ? 0 : spatial);
+  } catch (err) {
+    console.warn('[voice] ses düzeyi uygulanamadı', err);
+  }
+}
+
+function applyRoomGains(room: Room, gains: Map<string, number> | null, deafened: boolean) {
+  for (const p of room.remoteParticipants.values()) {
+    for (const pub of p.trackPublications.values()) {
+      if (pub.kind === Track.Kind.Audio && pub.track) {
+        applyTrackGain(pub.track as RemoteTrack, p.identity, gains, deafened);
+      }
+    }
   }
 }
 
@@ -218,7 +237,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const { client, user } = useAuth();
   const roomRef = useRef<Room | null>(null);
   const connectGen = useRef(0);
-  const attachedAudio = useRef<ReturnType<RemoteTrack['attach']>[]>([]);
   const channelIdRef = useRef<string | null>(null);
   const guildIdRef = useRef<string | null>(null);
   const channelNameRef = useRef<string | null>(null);
@@ -263,15 +281,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   deafenedRef.current = deafened;
   channelNameRef.current = voiceChannelName;
 
-  const clearAttached = () => {
-    for (const el of attachedAudio.current) {
-      if (typeof el === 'object' && el && 'pause' in el) {
-        (el as HTMLAudioElement).pause?.();
-      }
-    }
-    attachedAudio.current = [];
-  };
-
   const syncCallNotification = useCallback(
     (partial?: {
       connected?: boolean;
@@ -300,7 +309,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const disconnectLiveKit = useCallback(async () => {
     const room = roomRef.current;
     roomRef.current = null;
-    clearAttached();
     if (room) {
       try {
         await room.disconnect();
@@ -502,12 +510,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         }
         if (pub.kind === Track.Kind.Audio) {
-          applyTrackGain(track, participant?.identity, spatialGainsRef.current);
-          const el = track.attach();
-          if (typeof el === 'object' && el && 'muted' in el) {
-            (el as HTMLAudioElement).muted = deafenedRef.current;
-          }
-          attachedAudio.current.push(el);
+          applyTrackGain(track, participant?.identity, spatialGainsRef.current, deafenedRef.current);
         }
         refreshPeers(room);
       };
@@ -715,11 +718,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (afkSilenceRef.current && !v) return; // AFK kanalında deafen kaldırılamaz
       setDeafenedState(v);
       deafenedRef.current = v;
-      for (const el of attachedAudio.current) {
-        if (typeof el === 'object' && el && 'muted' in el) {
-          (el as HTMLAudioElement).muted = v || afkSilenceRef.current;
-        }
-      }
+      if (roomRef.current) applyRoomGains(roomRef.current, spatialGainsRef.current, v);
       if (v) {
         setMutedState(true);
         mutedRef.current = true;
@@ -1153,13 +1152,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const setSpatialGains = useCallback((gains: Map<string, number> | null) => {
     spatialGainsRef.current = gains;
-    const room = roomRef.current;
-    if (!room) return;
-    for (const p of room.remoteParticipants.values()) {
-      for (const pub of p.trackPublications.values()) {
-        if (pub.kind === Track.Kind.Audio && pub.track) applyTrackGain(pub.track as RemoteTrack, p.identity, gains);
-      }
-    }
+    if (roomRef.current) applyRoomGains(roomRef.current, gains, deafenedRef.current);
   }, []);
 
   const value = useMemo<VoiceSessionApi>(

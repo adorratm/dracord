@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client';
+import { Room } from 'livekit-client';
 import { registerGlobals } from '@livekit/react-native';
 import type { ChannelSummary } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
@@ -77,11 +77,7 @@ export default function DmsScreen() {
       const tok = await client.getVoiceToken(active.id);
       const room = new Room();
       roomRef.current = room;
-      room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, pub) => {
-        if (pub.kind === Track.Kind.Audio) {
-          track.attach();
-        }
-      });
+      // Uzak sesi native katman çalar; `track.attach()` telefonda hata verir (document yok)
       await connectVoiceWithFallback(voiceUrlCandidates(tok), (u) => room.connect(u, tok.token));
       const micOk = await room.localParticipant
         .setMicrophoneEnabled(true)
