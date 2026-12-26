@@ -1,6 +1,7 @@
 import { Text, View, useWindowDimensions } from 'react-native';
 import { VideoView as LiveKitVideoView } from '@livekit/react-native';
 import { colors } from '@dracord/app-theme';
+import { useKeepScreenOn } from '../../lib/keep-screen-on';
 import { Icon } from '../Icon';
 import { useVoiceSession, type VoicePeer } from './VoiceSession';
 
@@ -19,6 +20,7 @@ export function CameraGrid({ selfId }: Props) {
   const voice = useVoiceSession();
   const { width } = useWindowDimensions();
   const cameraPeers = voice.peers.filter((p) => p.camera);
+  useKeepScreenOn(cameraPeers.length > 0);
   if (cameraPeers.length === 0) return null;
 
   const columns = cameraPeers.length === 1 ? 1 : 2;
@@ -73,8 +75,6 @@ function CameraTile({
         borderRadius: 12,
         overflow: 'hidden',
         backgroundColor: '#000',
-        borderWidth: peer.speaking ? 2 : 0,
-        borderColor: colors.primary,
       }}
       accessibilityLabel={`${label} kamerası`}
     >
@@ -107,6 +107,20 @@ function CameraTile({
           {label}
         </Text>
       </View>
+      {/* Çerçeve üstte ayrı katman: kenarlık videoyu yeniden boyutlandırınca görüntü siyah kırpıyordu */}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          borderRadius: 12,
+          borderWidth: 2,
+          borderColor: peer.speaking ? colors.primary : 'transparent',
+        }}
+      />
     </View>
   );
 }

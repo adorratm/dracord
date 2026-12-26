@@ -1593,6 +1593,7 @@ __metadata:
     expo-font: "npm:^58.0.12"
     expo-gl: "npm:~58.0.4"
     expo-image-picker: "npm:~58.0.10"
+    expo-keep-awake: "npm:~58.0.4"
     expo-linking: "npm:~58.0.17"
     expo-notifications: "npm:^58.1.12"
     expo-router: "npm:~58.1.1"

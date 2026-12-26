@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DM_CALL_GUILD_ID, SocketEvents, type DmCallPayload } from '@dracord/types';
-import { Modal } from '@dracord/ui';
+import { Modal, ParticipantVideo } from '@dracord/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { useVoiceSession } from '@/components/VoiceSessionProvider';
 
@@ -236,7 +236,7 @@ export function DmCallControls({
                 autoPlay
                 playsInline
                 muted={voice.activeScreenShare.isLocal}
-                ref={(el) => voice.setScreenVideoElement(el)}
+                ref={voice.setScreenVideoElement}
               />
               <div className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 font-label-sm text-white">
                 {voice.activeScreenShare.displayName} · ekran
@@ -271,12 +271,11 @@ export function DmCallControls({
                 }`}
               >
                 {p.camera ? (
-                  <video
+                  <ParticipantVideo
+                    participantId={p.id}
+                    onVideoRef={voice.setCameraVideoElement}
                     className="absolute inset-0 h-full w-full object-cover"
-                    autoPlay
-                    playsInline
                     muted={p.id === user?.id}
-                    ref={(el) => voice.setCameraVideoElement(p.id, el)}
                   />
                 ) : (
                   <div className="absolute inset-0 flex items-center justify-center">

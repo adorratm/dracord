@@ -38,6 +38,8 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { playUiTone } from '../../lib/sounds';
 import { setVoiceCallActive } from '../../lib/audio-mode';
+import { useKeepScreenOn } from '../../lib/keep-screen-on';
+import { useCameraWatchdog } from './useCameraWatchdog';
 
 type CameraFacing = 'user' | 'environment';
 
@@ -249,6 +251,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const pttHeldRef = useRef(false);
   const pttGateOpen = () => !pushToTalkRef.current || pttHeldRef.current;
   const deafenedRef = useRef(false);
+  /** Kullanıcı kamerasını açık istiyor — bildirim/arka plan kapatırsa geri açılır */
+  const cameraWantedRef = useRef(false);
   /** D3 Mahalle — kişi başı kazanç; yeni abone olunan izlere de uygulanır */
   const spatialGainsRef = useRef<Map<string, number> | null>(null);
   const intentionalLeaveRef = useRef(false);
@@ -273,6 +277,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const [camOn, setCamOn] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<CameraFacing>('user');
+  const cameraFacingRef = useRef<CameraFacing>('user');
+  cameraFacingRef.current = cameraFacing;
   const [peers, setPeers] = useState<VoicePeer[]>([]);
   const [voiceOnOtherClient, setVoiceOnOtherClient] = useState(false);
   const [elsewherePlatform, setElsewherePlatform] = useState<string | null>(null);
@@ -360,6 +366,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const leave = useCallback(async () => {
     intentionalLeaveRef.current = true;
+    cameraWantedRef.current = false;
     connectGen.current += 1;
     joiningRef.current = null;
     if (reconnectTimer.current) {
@@ -443,6 +450,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         gen === connectGen.current && !intentionalLeaveRef.current;
 
       const prev = channelIdRef.current;
+      // Aynı odaya yeniden bağlanırken kamera isteği korunur, başka odaya taşınmaz
+      if (prev !== channel.id) cameraWantedRef.current = false;
       if (prev && prev !== channel.id) {
         try {
           await client.leaveVoiceState(prev);
@@ -801,6 +810,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const room = roomRef.current;
     if (!room) return;
     const next = !camOn;
+    cameraWantedRef.current = next;
     try {
       if (next) {
         await room.localParticipant.setCameraEnabled(true, { facingMode: cameraFacing });
@@ -813,6 +823,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       refreshPeers(room);
     } catch (e) {
+      cameraWantedRef.current = false;
       setCamOn(false);
       refreshPeers(room);
       Alert.alert('Kamera', e instanceof Error ? e.message : 'Kamera açılamadı');
@@ -830,6 +841,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         await track.restartTrack({ facingMode: next });
       } else {
         await room.localParticipant.setCameraEnabled(true, { facingMode: next });
+        cameraWantedRef.current = true;
         setCamOn(true);
       }
       setCameraFacing(next);
@@ -837,6 +849,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       Alert.alert('Kamera', e instanceof Error ? e.message : 'Kamera döndürülemedi');
     }
   }, [cameraFacing, camOn]);
+
+  useKeepScreenOn(camOn);
+  useCameraWatchdog({
+    active: connected,
+    roomRef,
+    wantedRef: cameraWantedRef,
+    facingRef: cameraFacingRef,
+    onRecovered: refreshPeers,
+  });
 
   const toggleScreenShare = useCallback(async () => {
     const room = roomRef.current;
@@ -931,6 +952,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       };
       if (next === 'background' || next === 'inactive') {
         keepSession();
+        // iOS: bildirime bakmak uygulamayı yalnızca `inactive` yapar; üstüne kendi bildirimimizi atma
+        if (Platform.OS === 'ios' && next === 'inactive') return;
         void startVoiceCallService({
           channelName: name ?? 'Ses',
           connected: roomRef.current?.state === ConnectionState.Connected,
@@ -976,6 +999,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (!channelIdRef.current) return;
       void (async () => {
         intentionalLeaveRef.current = true;
+        cameraWantedRef.current = false;
         await disconnectLiveKit();
         void stopVoiceCallService();
         setVoiceOnOtherClient(true);

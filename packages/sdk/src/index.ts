@@ -3085,6 +3085,7 @@ export {
 } from './e2ee-manager';
 export { e2eeAvailable, e2eeSafetyNumber, setE2eeRandomSource, type E2eeDecryptResult, type E2eeIdentity } from './e2ee';
 export * from './voice-connect';
+export * from './camera-health';
 export * from './retry';
 export * from '@dracord/types';
 export * from './error-reporter';

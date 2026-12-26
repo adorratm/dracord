@@ -3,7 +3,7 @@ import type { ActivityKind, ActivitySessionDto, ChannelSummary, PublicUser } fro
 import { DRACORD_BOT_USER_ID } from '@dracord/types';
 import { getActivityConflictSession, SocketEvents } from '@dracord/sdk';
 import { activityNewerSession } from '@dracord/game-core';
-import { ActivityLobby, MemberList, type MemberListGroup } from '@dracord/ui';
+import { ActivityLobby, MemberList, ParticipantVideo, type MemberListGroup } from '@dracord/ui';
 import { BilliardsGame } from '../../../web/components/activities/games/BilliardsGame';
 import { BlackjackGame } from '../../../web/components/activities/games/BlackjackGame';
 import { BowlingGame } from '../../../web/components/activities/games/BowlingGame';
@@ -548,11 +548,10 @@ export function ActivityPanel({
                         key={`cam-${p.id}`}
                         className="overflow-hidden rounded-lg bg-black"
                       >
-                        <video
-                          ref={(el) => voice.attachCamera(p.id, el)}
+                        <ParticipantVideo
+                          participantId={p.id}
+                          onVideoRef={voice.attachCamera}
                           className="aspect-video w-full object-cover"
-                          playsInline
-                          autoPlay
                           muted
                         />
                         <p className="truncate bg-surface-container-high px-2 py-1 font-label-sm text-on-surface">

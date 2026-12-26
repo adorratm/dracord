@@ -760,6 +760,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         (pub) =>
           pub.kind === Track.Kind.Video &&
           pub.source === Track.Source.Camera &&
+          !pub.isMuted &&
           (pub.isSubscribed || pub.track != null),
       );
       const screens = Array.from(p.trackPublications.values()).some(
@@ -826,6 +827,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         (pub) =>
           pub.kind === Track.Kind.Video &&
           pub.source === Track.Source.Camera &&
+          !pub.isMuted &&
           (pub.isSubscribed || pub.track != null),
       );
       const screens = Array.from(p.trackPublications.values()).some(
@@ -1197,6 +1199,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         (id) => id === DRACORD_BOT_USER_ID,
       );
       room.on(RoomEvent.LocalTrackPublished, refresh);
+      // Telefon kamerasını kapatınca yayın yalnız sessize alınır; siyah kare kalmasın
+      room.on(RoomEvent.TrackMuted, refresh);
+      room.on(RoomEvent.TrackUnmuted, refresh);
       // Mikrofon hiç ses vermiyorsa kullanıcı bunu bilmeden konuşuyor; izleyip uyar
       room.on(RoomEvent.LocalAudioSilenceDetected, (pub) => {
         const mic = pub.audioTrack;

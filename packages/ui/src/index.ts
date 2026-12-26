@@ -175,6 +175,7 @@ export { FriendsHub } from './components/FriendsHub';
 export type { FriendsHubProps, FriendsTab, FriendRow } from './components/FriendsHub';
 
 export { VoiceStage } from './components/VoiceStage';
+export { ParticipantVideo } from './components/ParticipantVideo';
 export { RemoteControlSurface } from './components/RemoteControlSurface';
 export type {
   RemoteControlPointerEvent,

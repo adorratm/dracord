@@ -10,6 +10,7 @@ import { VoiceChannelStatusChip } from './VoiceChannelStatusChip';
 import { useCallback, useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { cn } from '../lib/cn';
 import { Avatar } from './Avatar';
+import { ParticipantVideo } from './ParticipantVideo';
 import { VolumeSlider } from './VolumeSlider';
 
 export interface VoiceParticipant {
@@ -260,6 +261,7 @@ export function VoiceStage({
   const [cinemaChrome, setCinemaChrome] = useState(true);
   const cinemaHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pinnedCameraId, setPinnedCameraId] = useState<string | null>(null);
+  const lastCameraSpeakerRef = useRef<string | null>(null);
   const [localChatW, setLocalChatW] = useState(chatPanelWidth);
   const [localPartW, setLocalPartW] = useState(participantsPanelWidth);
 
@@ -503,8 +505,11 @@ export function VoiceStage({
             const autoSpeaker =
               !screenShare && cameraParticipants.length > 0
                 ? cameraParticipants.find((p) => p.speaking) ??
+                  // Susunca ilk kişiye geri zıplama; son konuşan büyük kalsın
+                  cameraParticipants.find((p) => p.id === lastCameraSpeakerRef.current) ??
                   cameraParticipants[0]
                 : null;
+            if (autoSpeaker) lastCameraSpeakerRef.current = autoSpeaker.id;
             const featuredCameraId = screenShare
               ? null
               : pinnedCameraId && cameraParticipants.some((p) => p.id === pinnedCameraId)
@@ -845,11 +850,11 @@ export function VoiceStage({
                       isFullscreen && 'rounded-none border-0',
                     )}
                   >
-                    <video
-                      ref={(el) => onCameraVideoRef?.(featuredCamera.id, el)}
+                    <ParticipantVideo
+                      key={featuredCamera.id}
+                      participantId={featuredCamera.id}
+                      onVideoRef={onCameraVideoRef}
                       className="flex-1 min-h-0 w-full h-full object-contain bg-black"
-                      playsInline
-                      autoPlay
                       muted
                     />
                     <div className="absolute left-space-sm bottom-space-sm px-space-sm py-1 rounded-lg bg-black/60 text-white font-label-sm z-[1]">
@@ -964,11 +969,10 @@ export function VoiceStage({
                         }
                       >
                         {p.camera && !isFeaturedCam ? (
-                          <video
-                            ref={(el) => onCameraVideoRef?.(p.id, el)}
+                          <ParticipantVideo
+                            participantId={p.id}
+                            onVideoRef={onCameraVideoRef}
                             className="absolute inset-0 w-full h-full object-cover bg-black pointer-events-none"
-                            playsInline
-                            autoPlay
                             muted
                           />
                         ) : p.camera && isFeaturedCam ? (

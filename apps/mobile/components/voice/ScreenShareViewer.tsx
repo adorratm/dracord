@@ -13,6 +13,7 @@ import { VideoView as LiveKitVideoView } from '@livekit/react-native';
 import type { DracordClient } from '@dracord/sdk';
 import type { RemoteControlStatePayload } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
+import { useKeepScreenOn } from '../../lib/keep-screen-on';
 import { Icon } from '../Icon';
 import { useVoiceSession } from './VoiceSession';
 import { AnnotationsView } from './AnnotationsView';
@@ -46,6 +47,7 @@ export function ScreenShareViewer({
   const [kb, setKb] = useState(false);
   /** Kullanıcı izlemekten çıktı — odada kalır, istediğinde geri döner */
   const [left, setLeft] = useState(false);
+  useKeepScreenOn(!left && share != null);
   const { setScreenShareAudio, peers } = voice;
   // peers: yayın sesi sonradan gelirse de kapansın
   useEffect(() => {
