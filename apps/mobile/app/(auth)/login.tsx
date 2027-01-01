@@ -6,7 +6,7 @@ import { useAuth } from '../../lib/auth';
 import { Draco } from '../../components/Draco';
 
 export default function LoginScreen() {
-  const { user, loginGoogle, loginApple, loginPasskey, loginPassword } = useAuth();
+  const { user, restoring, loginGoogle, loginApple, loginPasskey, loginPassword } = useAuth();
   const [pwOpen, setPwOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -61,6 +61,12 @@ export default function LoginScreen() {
       >
         Dracula temalı topluluk sohbeti. Google ile gir, sunucularına katıl.
       </Text>
+
+      {restoring && !error ? (
+        <Text style={{ color: colors.textMuted, marginBottom: 12, textAlign: 'center' }}>
+          Sunucuya ulaşılamıyor. Oturumun duruyor, bağlantı gelince kendiliğinden açılacak.
+        </Text>
+      ) : null}
 
       {error ? (
         <Text style={{ color: colors.danger, marginBottom: 12, textAlign: 'center' }}>
@@ -152,6 +158,10 @@ export default function LoginScreen() {
 
       {pwOpen ? (
         <View style={{ width: '100%', maxWidth: 360, marginTop: 14, gap: 8 }}>
+          <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center' }}>
+            Yalnızca mağaza inceleme hesabı içindir. Gmail şifren burada çalışmaz; kendi hesabın için
+            yukarıdaki Google, Apple ya da passkey düğmesini kullan.
+          </Text>
           <TextInput
             value={email}
             onChangeText={setEmail}
@@ -200,7 +210,9 @@ export default function LoginScreen() {
         </View>
       ) : (
         <Pressable onPress={() => setPwOpen(true)} style={{ marginTop: 14, padding: 6 }} accessibilityRole="button">
-          <Text style={{ color: colors.textMuted, fontSize: 13 }}>E-posta ve şifre ile giriş</Text>
+          <Text style={{ color: colors.outline, fontSize: 11 }}>
+            Mağaza inceleme ekibi: E-posta ve şifre ile giriş
+          </Text>
         </Pressable>
       )}
 

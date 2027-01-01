@@ -13,7 +13,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { DracordClient } from '@dracord/sdk';
+import { DracordClient, isNetworkFailure } from '@dracord/sdk';
 import type { AuthTokens, PresenceStatus, PublicUser } from '@dracord/types';
 import { SocketEvents } from '@dracord/types';
 import { API_URL } from './config';
@@ -34,11 +34,17 @@ const ACCESS_KEY = 'dracord.mobile.access';
 const REFRESH_KEY = 'dracord.mobile.refresh';
 const VOICE_CLIENT_KEY = 'dracord.voiceClientId';
 const OAUTH_REDIRECT = 'dracord://oauth';
+/** Açılışta sunucuya ulaşılamazsa oturumu bu aralıkla yeniden dene */
+const RESTORE_RETRY_MS = 5000;
+/** Yavaş ağda bu süreden uzun boş ekran gösterme */
+const RESTORE_SLOW_MS = 6000;
 
 type AuthCtx = {
   client: DracordClient;
   user: PublicUser | null;
   ready: boolean;
+  /** Kayıtlı oturum var ama sunucuya henüz ulaşılamadı */
+  restoring: boolean;
   loginGoogle: () => Promise<void>;
   /** E6 — passkey (tarayıcıda doğrula, uygulamaya dön) */
   loginPasskey: () => Promise<void>;
@@ -74,10 +80,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const client = useMemo(() => new DracordClient(API_URL), []);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const refreshMem = useRef<string | null>(null);
+  const manualLogin = useRef(false);
 
   const setSession = useCallback(
     async (tokens: AuthTokens, nextUser: PublicUser) => {
+      manualLogin.current = true;
       refreshMem.current = tokens.refreshToken;
       await SecureStore.setItemAsync(ACCESS_KEY, tokens.accessToken);
       await SecureStore.setItemAsync(REFRESH_KEY, tokens.refreshToken);
@@ -90,6 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const applyOAuthTokens = useCallback(
     async (tokens: AuthTokens) => {
+      manualLogin.current = true;
       client.setToken(tokens.accessToken);
       const me = await client.getMe();
       await setSession(tokens, me);
@@ -107,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         client.setToken(tokens.accessToken);
       },
     });
+    let disposed = false;
     void (async () => {
       try {
         let voiceId = await AsyncStorage.getItem(VOICE_CLIENT_KEY);
@@ -129,19 +140,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       client.setToken(access);
-      try {
-        const me = await client.getMe();
-        const sock = client.connectSocket();
-        setUser(liveSelfStatus(me, Boolean(sock.connected)));
-      } catch {
-        await SecureStore.deleteItemAsync(ACCESS_KEY);
-        await SecureStore.deleteItemAsync(REFRESH_KEY);
-        refreshMem.current = null;
-        client.setToken(null);
-      } finally {
+      const showWaiting = () => {
+        if (disposed) return;
+        setRestoring(true);
+        setReady(true);
+      };
+      const slow = setTimeout(showWaiting, RESTORE_SLOW_MS);
+      // Kişi beklerken elle giriş yaptıysa eski oturumla uğraşma
+      const superseded = () => disposed || manualLogin.current;
+      while (!superseded()) {
+        try {
+          const me = await client.getMe();
+          if (superseded()) break;
+          const sock = client.connectSocket();
+          setUser(liveSelfStatus(me, Boolean(sock.connected)));
+          break;
+        } catch (err) {
+          if (superseded()) break;
+          // Bağlantı sorunu oturumu silmez; yalnız sunucu reddederse çıkış yap
+          if (isNetworkFailure(err)) {
+            showWaiting();
+            await new Promise((r) => setTimeout(r, RESTORE_RETRY_MS));
+            continue;
+          }
+          await SecureStore.deleteItemAsync(ACCESS_KEY);
+          await SecureStore.deleteItemAsync(REFRESH_KEY);
+          refreshMem.current = null;
+          client.setToken(null);
+          break;
+        }
+      }
+      clearTimeout(slow);
+      if (!disposed) {
+        setRestoring(false);
         setReady(true);
       }
     })();
+    return () => {
+      disposed = true;
+    };
   }, [client]);
 
   // Arka plandan dönünce / ağ değişince geri çekilmeyi beklemeden yeniden bağlan
@@ -356,6 +393,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       client,
       user,
       ready,
+      restoring,
       loginGoogle,
       loginPasskey,
       loginApple,
@@ -369,6 +407,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       client,
       user,
       ready,
+      restoring,
       loginGoogle,
       loginPasskey,
       loginApple,

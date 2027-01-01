@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -246,13 +247,17 @@ export class AuthService {
       .split(',')
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
-    const fail = () => new UnauthorizedException('E-posta ya da şifre hatalı');
+    // 403: eski uygulamalar her 401'i “oturum süresi dolmuş” diye gösteriyor. Listede olup olmadığını belli etme.
+    const fail = () =>
+      new ForbiddenException(
+        'E-posta ya da şifre hatalı. Kendi hesabına şifreyle girilmez: Google, Apple ya da passkey düğmesini kullan.',
+      );
     if (!allowed.includes(email)) throw fail();
 
     const now = Date.now();
     const rec = this.passwordFails.get(email);
     if (rec && rec.count >= 10 && rec.until > now) {
-      throw new UnauthorizedException('Çok fazla deneme — 15 dakika sonra tekrar dene');
+      throw new ForbiddenException('Çok fazla deneme — 15 dakika sonra tekrar dene');
     }
 
     const user = await this.em.findOne(User, { where: { email } });

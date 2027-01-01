@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { DracordClient } from '@dracord/sdk';
+import { DracordClient, isNetworkFailure } from '@dracord/sdk';
 import { getDracordClient } from '@/lib/client';
 import { browserE2eeManager } from '@dracord/ui';
 import { useHydrated } from '@/hooks/useHydrated';
@@ -151,7 +151,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setReady(true);
         return;
       }
-    } catch {
+    } catch (err) {
+      // Bağlantı sorunu oturumu silmez
+      if (isNetworkFailure(err)) {
+        setReady(true);
+        return;
+      }
       // try refresh below
     }
 
@@ -164,8 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         persistSession(tokens.accessToken, tokens.refreshToken, me);
         setReady(true);
         return;
-      } catch {
-        logout();
+      } catch (err) {
+        if (!isNetworkFailure(err)) logout();
         setReady(true);
         return;
       }

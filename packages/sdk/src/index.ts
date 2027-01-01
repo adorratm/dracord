@@ -1,3 +1,4 @@
+import { isNetworkFailure } from './retry';
 import { io, Socket } from 'socket.io-client';
 import type {
   GameAppDto,
@@ -53,33 +54,28 @@ export function absoluteInviteUrl(invite: Pick<GuildInviteDto, 'code' | 'url'>):
   return /^https?:\/\//i.test(invite.url ?? '') ? invite.url : `https://dracord.com.tr/invite/${invite.code}`;
 }
 
-export function formatApiError(status: number, text: string, body?: unknown): string {
-  const parsed =
-    body && typeof body === 'object'
-      ? (body as { message?: string | string[]; error?: string })
-      : null;
-  if (parsed) {
-    if (Array.isArray(parsed.message)) return parsed.message.join(', ');
-    if (typeof parsed.message === 'string') {
-      if (parsed.message === 'Unauthorized' || status === 401) {
-        return 'Oturum süresi dolmuş veya geçersiz. Tekrar giriş yap.';
-      }
-      return parsed.message;
-    }
-  }
+const SESSION_EXPIRED = 'Oturum süresi dolmuş veya geçersiz. Tekrar giriş yap.';
+/** Oturum denetiminin kendi iç metinleri; diğer 401'ler (şifre hatalı, 2FA kodu…) kendi nedenini söyler */
+const INTERNAL_AUTH_MESSAGE = /^(unauthorized|invalid refresh|malformed refresh|refresh token required|jwt )/i;
+
+function apiMessage(body: unknown): string | null {
+  const message = body && typeof body === 'object' ? (body as { message?: unknown }).message : null;
+  if (Array.isArray(message)) return message.join(', ');
+  return typeof message === 'string' && message ? message : null;
+}
+
+function parseJson(text: string): unknown {
   try {
-    const fromText = JSON.parse(text) as { message?: string | string[] };
-    if (Array.isArray(fromText.message)) return fromText.message.join(', ');
-    if (typeof fromText.message === 'string') {
-      if (fromText.message === 'Unauthorized' || status === 401) {
-        return 'Oturum süresi dolmuş veya geçersiz. Tekrar giriş yap.';
-      }
-      return fromText.message;
-    }
+    return JSON.parse(text);
   } catch {
-    // ignore
+    return null;
   }
-  if (status === 401) return 'Oturum süresi dolmuş veya geçersiz. Tekrar giriş yap.';
+}
+
+export function formatApiError(status: number, text: string, body?: unknown): string {
+  const message = apiMessage(body) ?? apiMessage(parseJson(text));
+  if (message) return INTERNAL_AUTH_MESSAGE.test(message) ? SESSION_EXPIRED : message;
+  if (status === 401) return SESSION_EXPIRED;
   // Ara sunucu (Cloudflare/nginx) hata sayfası: kullanıcıya HTML gösterme
   if (status >= 502) return `Dracord sunucusuna şu an ulaşılamıyor, birazdan tekrar dene (${status}).`;
   if (/^\s*<(!doctype|html)/i.test(text)) return `Beklenmeyen sunucu yanıtı (HTTP ${status})`;
@@ -236,7 +232,9 @@ export class DracordClient {
           this.socket.connect();
         }
         return tokens.accessToken;
-      } catch {
+      } catch (err) {
+        // Ağ kopuksa oturum geçersiz değildir: 401 gibi davranıp kullanıcıyı çıkışa atma
+        if (isNetworkFailure(err)) throw err;
         return null;
       } finally {
         this.refreshInFlight = null;
@@ -594,7 +592,7 @@ export class DracordClient {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(formatApiError(res.status, text));
+      throw new ApiError(res.status, formatApiError(res.status, text));
     }
     return res.json() as Promise<AuthTokens>;
   }
@@ -2440,6 +2438,8 @@ export class DracordClient {
       if (!token || !this.socket || this.sessionRevoked) return;
       this.socket.auth = { token };
       if (!this.socket.connected) this.socket.connect();
+    } catch {
+      // ağ yok: uygulama öne gelince ya da bağlantı dönünce yeniden denenir
     } finally {
       this.recoverInFlight = false;
     }
