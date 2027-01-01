@@ -351,6 +351,19 @@ export function AppShell({
     [client],
   );
 
+  // Yönetimce kapatılan sunucu soldaki listeden hemen düşsün, açılan geri gelsin
+  useEffect(() => {
+    if (!user?.id) return;
+    return client.onGuildAccess((p) => {
+      invalidateGuildNavCache();
+      if (p.state === 'open') {
+        void client.listGuilds().then(setGuildsOverride).catch(() => undefined);
+        return;
+      }
+      setGuildsOverride((prev) => (prev ?? guilds).filter((g) => g.id !== p.guildId));
+    });
+  }, [client, user?.id, guilds]);
+
   const leaveGuild = useCallback(async () => {
     if (!leaveTarget) return;
     setBusy(true);

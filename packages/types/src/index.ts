@@ -497,10 +497,12 @@ export interface ChannelSummary {
   peerStatus?: PresenceStatus | null;
   peerActivity?: UserActivity | null;
   peerActivities?: UserActivity[] | null;
-  /** Ses kanalı kilitli mi */
+  /** Kanal kilitli mi */
   locked?: boolean;
   /** Şifre var mı (hash asla gönderilmez) */
   hasPassword?: boolean;
+  /** Görüntüleyen girebilir mi: şifre yok, yetkili ya da şifreyi daha önce girmiş */
+  unlocked?: boolean;
   /** Odaya girmesi engellenen kullanıcı id’leri (yalnızca yetkiliye) */
   deniedUserIds?: string[];
   /** Kanal izin overwrite’ları */
@@ -899,6 +901,10 @@ export const SocketEvents = {
   LFG_UPDATE: 'lfg:update',
   /** Sunucuda rol / yetki değişti (guild odası) — istemciler yetkilerini yeniler */
   GUILD_ROLES_UPDATE: 'guild:roles',
+  /** Sunucu platform yöneticisince kapatıldı / açıldı / silindi (üyelere) */
+  GUILD_ACCESS: 'guild:access',
+  /** Kanalın şifresi değişti (sunucudaki herkese) — istemci kanal listesini yeniler */
+  CHANNEL_ACCESS: 'channel:access',
   /** B7 çekiliş oluşturuldu / güncellendi / bitti (guild odası) */
   GIVEAWAY_UPDATE: 'giveaway:update',
   /** sesli olmayan üyeyi yönetici ses kanalına çağırdı (hedef kullanıcıya) */
@@ -933,6 +939,24 @@ export const SocketEvents = {
   ACTIVITY_STATE: 'activity:state',
   ACTIVITY_LEAVE: 'activity:leave',
 } as const;
+
+/** Soket `guild:access` */
+export interface GuildAccessPayload {
+  guildId: string;
+  state: 'closed' | 'open' | 'deleted';
+  guildName: string;
+  reason?: string | null;
+}
+
+/** Soket `channel:access` */
+export interface ChannelAccessPayload {
+  guildId: string;
+  channelId: string;
+  hasPassword: boolean;
+}
+
+/** Şifreli kanala şifresiz istek atılınca 403 gövdesindeki `code` */
+export const CHANNEL_PASSWORD_REQUIRED = 'CHANNEL_PASSWORD_REQUIRED';
 
 /** Soket `guild:roles` */
 export interface GuildRolesUpdatePayload {

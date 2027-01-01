@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EntityManager, ILike, In, Not } from 'typeorm';
+import { SocketEvents, type GuildAccessPayload } from '@dracord/types';
 import type {
   ChannelSummary,
   GuildSummary,
@@ -13,6 +14,7 @@ import type {
   VoiceMemberSummary,
 } from '@dracord/types';
 import { PlatformAdminService as PlatformAdminAuth } from '@/auth/platform-admin.service';
+import { SessionStatusService } from '@/auth/session-status.service';
 import { toPublicUser } from '@/common/user.mapper';
 import { Channel } from '@/database/entities/channel.entity';
 import { Guild } from '@/database/entities/guild.entity';
@@ -24,12 +26,18 @@ import { RolePermission } from '@/database/entities/role-permission.entity';
 import { Session } from '@/database/entities/session.entity';
 import { User } from '@/database/entities/user.entity';
 import { ChannelType } from '@/database/enums';
+import { ActivitySession } from '@/database/entities/activity-session.entity';
+import { SocketBroadcastService } from '@/gateway/socket-broadcast.service';
+import { GuildsService } from '@/guilds/guilds.service';
 import { SearchIndexerService } from '@/search/search-indexer.service';
+import { LivekitAdminService } from '@/voice/livekit-admin.service';
 import { VoicePresenceService } from '@/voice/voice-presence.service';
 
 export type PlatformAdminGuildDetail = GuildSummary & {
   memberCount: number;
   channelCount: number;
+  closedAt: string | null;
+  closedReason: string | null;
 };
 
 export type PlatformAdminMessageRow = {
@@ -74,6 +82,8 @@ export type PlatformAdminVoiceRow = {
 export type PlatformAdminUserRow = PublicUser & {
   email: string;
   disabledAt: string | null;
+  bannedAt: string | null;
+  banReason: string | null;
   createdAt: string;
   updatedAt: string;
   isPlatformAdmin: boolean;
@@ -101,6 +111,10 @@ export class PlatformAdminService {
     private readonly voicePresence: VoicePresenceService,
     private readonly platformAdminAuth: PlatformAdminAuth,
     private readonly indexer: SearchIndexerService,
+    private readonly broadcast: SocketBroadcastService,
+    private readonly livekit: LivekitAdminService,
+    private readonly guildsService: GuildsService,
+    private readonly sessionStatus: SessionStatusService,
   ) {}
 
   private toGuildSummary(guild: Guild): GuildSummary {
@@ -165,6 +179,7 @@ export class PlatformAdminService {
         ...this.toGuildSummary(g),
         memberCount,
         channelCount,
+        ...closure(g),
       });
     }
     return out;
@@ -179,6 +194,7 @@ export class PlatformAdminService {
       ...this.toGuildSummary(guild),
       memberCount,
       channelCount,
+      ...closure(guild),
     };
   }
 
@@ -205,8 +221,8 @@ export class PlatformAdminService {
       topic: c.topic,
       categoryId: c.categoryId,
       position: c.position,
-      locked: c.type === ChannelType.VOICE ? Boolean(c.locked) : undefined,
-      hasPassword: c.type === ChannelType.VOICE ? Boolean(c.passwordHash) : undefined,
+      locked: Boolean(c.locked || c.passwordHash),
+      hasPassword: Boolean(c.passwordHash),
     }));
   }
 
@@ -358,6 +374,8 @@ export class PlatformAdminService {
       ...toPublicUser(user),
       email: user.email,
       disabledAt: user.disabledAt?.toISOString() ?? null,
+      bannedAt: user.bannedAt?.toISOString() ?? null,
+      banReason: user.banReason ?? null,
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
       isPlatformAdmin,
@@ -501,6 +519,7 @@ export class PlatformAdminService {
   async disableUser(
     actorId: string,
     userId: string,
+    reason?: string | null,
   ): Promise<PlatformAdminUserDetail> {
     if (actorId === userId) {
       throw new BadRequestException('Kendi hesabını engelleyemezsin');
@@ -509,9 +528,10 @@ export class PlatformAdminService {
     const user = await this.em.findOne(User, { where: { id: userId } });
     if (!user) throw new NotFoundException('Kullanıcı bulunamadı');
     user.disabledAt = new Date();
+    user.bannedAt = new Date();
+    user.banReason = cleanReason(reason);
     await this.em.save(User, user);
-    await this.em.delete(Session, { userId });
-    await this.voicePresence.leaveEverywhere(userId);
+    await this.dropUser(userId);
     return this.getUser(userId);
   }
 
@@ -519,14 +539,16 @@ export class PlatformAdminService {
     const user = await this.em.findOne(User, { where: { id: userId } });
     if (!user) throw new NotFoundException('Kullanıcı bulunamadı');
     user.disabledAt = null;
+    user.bannedAt = null;
+    user.banReason = null;
     await this.em.save(User, user);
     return this.getUser(userId);
   }
 
   async revokeSessions(userId: string): Promise<{ ok: true; revoked: number }> {
-    const sessions = await this.em.find(Session, { where: { userId } });
-    if (sessions.length) await this.em.remove(Session, sessions);
-    return { ok: true, revoked: sessions.length };
+    const revoked = await this.endSessions(userId);
+    await this.broadcast.disconnectUser(userId);
+    return { ok: true, revoked };
   }
 
   /** Tüm sunuculardan at (sahiplik hariç) */
@@ -620,29 +642,130 @@ export class PlatformAdminService {
 
   /**
    * Hesabı kalıcı sil.
-   * Sahip olduğu sunucu varsa silinmez (önce devret/sil).
+   * Sahip olduğu sunucular işlemi yapan yöneticiye devredilir: topluluk kaybolmaz.
    */
   async deleteUser(
     actorId: string,
     userId: string,
-  ): Promise<{ ok: true }> {
+  ): Promise<{ ok: true; transferredGuilds: number }> {
     if (actorId === userId) {
       throw new BadRequestException('Kendi hesabını silemezsin');
     }
     await this.platformAdminAuth.assertNotPlatformAdminTarget(userId);
     const user = await this.em.findOne(User, { where: { id: userId } });
     if (!user) throw new NotFoundException('Kullanıcı bulunamadı');
-    const owned = await this.em.count(Guild, { where: { ownerId: userId } });
-    if (owned > 0) {
-      throw new BadRequestException(
-        `Kullanıcı ${owned} sunucunun sahibi — önce sahipliği devret veya sunucuları sil`,
-      );
+    if (user.isBot) throw new BadRequestException('Sistem botu silinemez');
+    const owned = await this.em.find(Guild, { where: { ownerId: userId } });
+    await this.dropUser(userId);
+    await this.em.transaction(async (tx) => {
+      for (const g of owned) {
+        await tx.update(Guild, { id: g.id }, { ownerId: actorId });
+        const member = await tx.exists(GuildMember, { where: { guildId: g.id, userId: actorId } });
+        if (!member) await tx.save(GuildMember, tx.create(GuildMember, { guildId: g.id, userId: actorId }));
+      }
+      // Mesajlar CASCADE; üyelikler CASCADE
+      await tx.delete(User, { id: userId });
+    });
+    for (const g of owned) {
+      const m = await this.em.findOne(GuildMember, { where: { guildId: g.id, userId: actorId } });
+      if (m) await this.guildsService.ensureEveryoneRole(g.id, m.id);
     }
-    await this.voicePresence.leaveEverywhere(userId);
-    await this.em.delete(Session, { userId });
-    // Mesajlar CASCADE; üyelikler CASCADE
-    await this.em.remove(User, user);
     void this.indexer.deleteUser(userId).catch(() => undefined);
+    return { ok: true, transferredGuilds: owned.length };
+  }
+
+  /** Kapatılan sunucuya kimse erişemez; üyeler, kanallar ve mesajlar silinmez, yeniden açılabilir */
+  async closeGuild(guildId: string, reason?: string | null): Promise<PlatformAdminGuildDetail> {
+    const guild = await this.em.findOne(Guild, { where: { id: guildId } });
+    if (!guild) throw new NotFoundException('Sunucu bulunamadı');
+    guild.closedAt ??= new Date();
+    guild.closedReason = cleanReason(reason);
+    await this.em.save(Guild, guild);
+    await this.evacuateGuild(guild, 'closed');
+    return this.getGuild(guildId);
+  }
+
+  async openGuild(guildId: string): Promise<PlatformAdminGuildDetail> {
+    const guild = await this.em.findOne(Guild, { where: { id: guildId } });
+    if (!guild) throw new NotFoundException('Sunucu bulunamadı');
+    guild.closedAt = null;
+    guild.closedReason = null;
+    await this.em.save(Guild, guild);
+    await this.notifyMembers(guild, 'open', await this.memberIds(guildId));
+    return this.getGuild(guildId);
+  }
+
+  async deleteGuild(guildId: string): Promise<{ ok: true }> {
+    const guild = await this.em.findOne(Guild, { where: { id: guildId } });
+    if (!guild) throw new NotFoundException('Sunucu bulunamadı');
+    // Önce kapat: silme sürerken kimse yeniden bağlanamasın
+    await this.em.update(Guild, { id: guildId }, { closedAt: guild.closedAt ?? new Date() });
+    await this.evacuateGuild(guild, 'deleted');
+    await this.em.delete(Guild, { id: guildId });
+    void this.indexer.deleteGuild(guildId).catch(() => undefined);
     return { ok: true };
   }
+
+  private async memberIds(guildId: string): Promise<string[]> {
+    const rows = await this.em.find(GuildMember, { where: { guildId }, select: { id: true, userId: true } });
+    return rows.map((m) => m.userId);
+  }
+
+  private async notifyMembers(guild: Guild, state: GuildAccessPayload['state'], userIds: string[]): Promise<void> {
+    const payload: GuildAccessPayload = {
+      guildId: guild.id,
+      state,
+      guildName: guild.name,
+      reason: guild.closedReason,
+    };
+    // Üye olmayan platform yöneticilerinin listesi de güncellensin
+    const admins = await this.platformAdminAuth.listAdminIds();
+    this.broadcast.emitToUsers([...new Set([...userIds, ...admins])], SocketEvents.GUILD_ACCESS, payload);
+  }
+
+  /** İçerideki herkesi ses, oyun ve canlı sohbetten çıkar */
+  private async evacuateGuild(guild: Guild, state: 'closed' | 'deleted'): Promise<void> {
+    const channels = await this.em.find(Channel, { where: { guildId: guild.id }, select: { id: true } });
+    const channelIds = channels.map((c) => c.id);
+    await this.notifyMembers(guild, state, await this.memberIds(guild.id));
+    const voice = await this.voicePresence.listGuildVoice(guild.id);
+    for (const [channelId, members] of Object.entries(voice)) {
+      for (const m of members) {
+        const payload = await this.voicePresence.leave(guild.id, channelId, m.id);
+        if (payload) this.broadcast.broadcastVoiceState(payload);
+      }
+    }
+    await this.em
+      .createQueryBuilder()
+      .update(ActivitySession)
+      .set({ status: 'ended' })
+      .where('"guildId" = :id AND status != :ended', { id: guild.id, ended: 'ended' })
+      .execute();
+    await this.livekit.closeChannelRooms(channelIds);
+    this.broadcast.clearGuildRooms(guild.id, channelIds);
+  }
+
+  private async endSessions(userId: string): Promise<number> {
+    const sessions = await this.em.find(Session, { where: { userId }, select: { id: true } });
+    await this.em.delete(Session, { userId });
+    // 30 sn'lik oturum önbelleğini bekleme
+    for (const s of sessions) this.sessionStatus.invalidate(s.id);
+    return sessions.length;
+  }
+
+  /** Web, masaüstü ve mobildeki bütün bağlantılarını anında kes */
+  private async dropUser(userId: string): Promise<void> {
+    await this.endSessions(userId);
+    for (const payload of await this.voicePresence.leaveEverywhere(userId)) this.broadcast.broadcastVoiceState(payload);
+    await this.livekit.removeUser(userId);
+    await this.broadcast.disconnectUser(userId);
+  }
+}
+
+function closure(g: Guild): { closedAt: string | null; closedReason: string | null } {
+  return { closedAt: g.closedAt?.toISOString() ?? null, closedReason: g.closedReason ?? null };
+}
+
+function cleanReason(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 300) : null;
 }

@@ -22,6 +22,7 @@ import type {
   VoiceStatePayload,
   VoiceSyncPayload,
 } from '@dracord/types';
+import { needsChannelPassword } from '@dracord/sdk';
 import { DRACORD_BOT_USER_ID, SocketEvents } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
 import { useAuth } from '../../lib/auth';
@@ -245,6 +246,26 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     async (c: ChannelSummary, guildIdOverride?: string) => {
       const gid = guildIdOverride ?? guildId;
       if (!gid) return;
+
+      // Şifreli ses/oyun odası: mevcut odadan çıkmadan önce şifreyi sor.
+      // Metin kanalı açılır, şifreyi kendi ekranında sorar.
+      const liveRoom = c.type === 'VOICE' || c.type === 'GAME' || c.type === 'WATCH_PARTY';
+      if (liveRoom && needsChannelPassword(c)) {
+        closeNav();
+        const entered = await confirmDialog({
+          title: c.name,
+          message: 'Bu kanal şifreli. Şifreyi bir kez gir, bir daha sorulmaz.',
+          confirmLabel: 'Gir',
+          input: {
+            placeholder: 'Şifre',
+            secure: true,
+            required: true,
+            onSubmit: (pwd) => client.unlockChannel(c.id, pwd),
+          },
+        });
+        if (!entered) return;
+        setChannels((prev) => prev.map((x) => (x.id === c.id ? { ...x, unlocked: true } : x)));
+      }
 
       const go = async () => {
         await rememberChannel(gid, c.id);
@@ -479,6 +500,79 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       if (timer) clearTimeout(timer);
     };
   }, [client, guildId, user?.id, refreshMembers]);
+
+  // Kanal şifresi değişti
+  useEffect(() => {
+    if (!guildId || !user?.id) return;
+    return client.onChannelAccess((p) => {
+      if (p.guildId !== guildId) return;
+      void client.getGuildChannels(guildId).then(setChannels).catch(() => undefined);
+    });
+  }, [client, guildId, user?.id]);
+
+  // Sunucu yönetimce kapatıldı / silindi / yeniden açıldı
+  const leaveClosedGuild = (closedId: string) => {
+    if (voice?.voiceGuildId === closedId) void voice.leave();
+    if (activity?.activityGuildId === closedId) activity.clearActiveActivity();
+    if (guildId === closedId) goHome();
+    void reloadGuilds();
+  };
+  const leaveClosedGuildRef = useRef(leaveClosedGuild);
+  leaveClosedGuildRef.current = leaveClosedGuild;
+  const closingGuildRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    return client.onGuildAccess((p) => {
+      if (p.state === 'open') {
+        void reloadGuilds();
+        return;
+      }
+      leaveClosedGuildRef.current(p.guildId);
+      if (closingGuildRef.current === p.guildId) return;
+      void noticeDialog(
+        'Sunucu artık açık değil',
+        p.state === 'deleted'
+          ? `${p.guildName} Dracord yönetimi tarafından silindi.`
+          : `${p.guildName} Dracord yönetimi tarafından kapatıldı.${p.reason ? ` Neden: ${p.reason}` : ''}`,
+      );
+    });
+  }, [client, user?.id, reloadGuilds]);
+
+  const platformCloseGuild = (remove: boolean) => {
+    if (!guildId) return;
+    const id = guildId;
+    const name = guilds.find((g) => g.id === id)?.name ?? 'Sunucu';
+    setServerMenuOpen(false);
+    closingGuildRef.current = id;
+    void confirmDialog(
+      remove
+        ? {
+            title: 'Sunucuyu kalıcı sil',
+            message: `${name}: bütün kanallar ve mesajlar geri getirilemez. Geri açma ihtimalin varsa kapat.`,
+            confirmLabel: 'Kalıcı sil',
+            destructive: true,
+            input: {
+              placeholder: 'Onaylamak için SİL yaz',
+              mustEqual: 'SİL',
+              onSubmit: () => client.adminDeleteGuild(id),
+            },
+          }
+        : {
+            title: 'Sunucuyu kapat',
+            message: `${name}: sahibi dahil kimse erişemez, içeridekiler çıkarılır. Yönetim panelinden yeniden açabilirsin.`,
+            confirmLabel: 'Kapat',
+            destructive: true,
+            input: {
+              placeholder: 'Neden (isteğe bağlı)',
+              onSubmit: (reason) => client.adminCloseGuild(id, reason),
+            },
+          },
+    ).then((ok) => {
+      if (ok) leaveClosedGuildRef.current(id);
+      closingGuildRef.current = null;
+    });
+  };
 
   const findMemberVoiceChannelId = useCallback(
     (userId: string, preferred?: string | null) => {
@@ -775,6 +869,50 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         });
       }
 
+      if (user?.isPlatformAdmin && !isBot && !isPlatformAdmin) {
+        actions.push(
+          {
+            id: 'platform-ban',
+            icon: 'block',
+            label: 'Dracord’dan yasakla',
+            danger: true,
+            onSelect: () =>
+              void confirmDialog({
+                title: 'Dracord’dan yasakla',
+                message: `${target.displayName}: bütün cihazlardaki oturumları kapanır ve yeniden giriş yapamaz. Yasağı yönetim panelinden kaldırabilirsin.`,
+                confirmLabel: 'Yasakla',
+                destructive: true,
+                input: {
+                  placeholder: 'Neden (isteğe bağlı)',
+                  onSubmit: (reason) => client.adminBanUser(target.id, reason),
+                },
+              }).then((ok) => {
+                if (ok) void refreshMembers();
+              }),
+          },
+          {
+            id: 'platform-delete',
+            icon: 'delete_forever',
+            label: 'Hesabı kalıcı sil',
+            danger: true,
+            onSelect: () =>
+              void confirmDialog({
+                title: 'Hesabı kalıcı sil',
+                message: `${target.displayName}: hesap ve mesajları geri getirilemez, sahip olduğu sunucular sana geçer. Aynı e-postayla yeniden kayıt olabilir; gelmesini istemiyorsan yasakla.`,
+                confirmLabel: 'Kalıcı sil',
+                destructive: true,
+                input: {
+                  placeholder: 'Onaylamak için SİL yaz',
+                  mustEqual: 'SİL',
+                  onSubmit: () => client.adminDeleteUser(target.id),
+                },
+              }).then((ok) => {
+                if (ok) void refreshMembers();
+              }),
+          },
+        );
+      }
+
       if (guildId && canManageRoles && !isBot) {
         for (const role of guildRoles.filter((r) => r.name !== '@everyone')) {
           const has = (target.roles ?? []).some((r) => r.id === role.id);
@@ -807,6 +945,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     },
     [
       user?.id,
+      user?.isPlatformAdmin,
       guildPermissions,
       guildId,
       client,
@@ -1738,6 +1877,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           if (guildId) router.push(`/(app)/guild-settings/${guildId}`);
         }}
         onLeave={leaveGuild}
+        onPlatformClose={user?.isPlatformAdmin ? () => platformCloseGuild(false) : undefined}
+        onPlatformDelete={user?.isPlatformAdmin ? () => platformCloseGuild(true) : undefined}
       />
 
       <GuildExtrasSheet
@@ -1813,6 +1954,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
             categoryId: data.categoryId,
             gameKind: data.gameKind,
             gameAppId: data.gameAppId ?? null,
+            password: data.password ?? null,
           });
           const [chs, cats] = await Promise.all([
             client.getGuildChannels(guildId),

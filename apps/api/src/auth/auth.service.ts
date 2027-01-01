@@ -614,14 +614,14 @@ export class AuthService {
   async getUserById(userId: string): Promise<User> {
     const user = await this.em.findOneOrFail(User, { where: { id: userId } });
     if (user.disabledAt) {
-      throw new UnauthorizedException('Hesap devre dışı');
+      throw new UnauthorizedException(disabledMessage(user));
     }
     return user;
   }
 
   private async issueTokens(user: User, existing?: Session): Promise<AuthTokens> {
     if (user.disabledAt) {
-      throw new UnauthorizedException('Hesap devre dışı. Yeniden etkinleştirmek için destekle iletişime geç.');
+      throw new UnauthorizedException(disabledMessage(user));
     }
     const sessionId = existing?.id ?? randomBytes(16).toString('hex');
     const refreshToken = randomBytes(32).toString('hex');
@@ -701,6 +701,12 @@ export class AuthService {
       raw: parts[parts.length - 1]!,
     };
   }
+}
+
+/** Yasaklı hesaba nedeni de söyle */
+function disabledMessage(user: Pick<User, 'bannedAt' | 'banReason'>): string {
+  if (!user.bannedAt) return 'Hesap devre dışı. Yeniden etkinleştirmek için destekle iletişime geç.';
+  return `Bu hesap Dracord yönetimi tarafından yasaklandı${user.banReason ? `: ${user.banReason}` : '.'}`;
 }
 
 /** IP'nin son kısmını gizle (gizlilik) */

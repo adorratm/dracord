@@ -52,12 +52,14 @@ export function CreateChannelSheet({
     categoryId: string | null;
     gameKind: GameChannelKind | null;
     gameAppId?: string | null;
+    password?: string | null;
   }) => Promise<void>;
 }) {
   const { client } = useAuth();
   const [gameAppId, setGameAppId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<Array<GameAppDto & { testMode: boolean }> | null>(null);
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
   const [type, setType] = useState<ChannelTypeOpt>(initialType);
   const [gameKind, setGameKind] = useState<GameChannelKind>('billiards');
   const [categoryId, setCategoryId] = useState<string | null>(initialCategoryId);
@@ -67,6 +69,7 @@ export function CreateChannelSheet({
   useEffect(() => {
     if (!open) return;
     setName('');
+    setPassword('');
     setType(initialType);
     setGameKind('billiards');
     setGameAppId(null);
@@ -214,6 +217,19 @@ export function CreateChannelSheet({
               </>
             ) : null}
 
+            <Text style={{ color: colors.textMuted, fontSize: 13 }}>Kanal şifresi (isteğe bağlı)</Text>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Boşsa herkes girebilir"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={64}
+              style={inputStyle}
+            />
+
             <Text style={{ color: colors.textMuted, fontSize: 13 }}>Kategori (isteğe bağlı)</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               <Pressable
@@ -272,6 +288,7 @@ export function CreateChannelSheet({
                   categoryId,
                   gameKind: type === 'GAME' ? (gameKind || 'billiards') : null,
                   gameAppId: type === 'GAME' && gameKind === 'app' ? gameAppId : null,
+                  password: password.trim() || null,
                 })
                   .then(onClose)
                   .catch((e) =>

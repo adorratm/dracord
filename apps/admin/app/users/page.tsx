@@ -42,14 +42,22 @@ export default function UsersPage() {
       setError('Platform admin engellenemez');
       return;
     }
-    const label = u.disabledAt ? 'etkinleştir' : 'engelle (giriş kapat)';
-    if (!window.confirm(`@${u.username} hesabını ${label}?`)) return;
+    let reason = '';
+    if (u.disabledAt) {
+      if (!window.confirm(`@${u.username} yeniden giriş yapabilsin mi?`)) return;
+    } else {
+      const typed = window.prompt(
+        `@${u.username} Dracord'dan yasaklanacak: oturumları kapanır, giriş yapamaz. Neden (isteğe bağlı):`,
+      );
+      if (typed === null) return;
+      reason = typed.trim();
+    }
     setBusyId(u.id);
     setError(null);
     try {
       const updated = u.disabledAt
         ? await enableAdminUser(u.id)
-        : await disableAdminUser(u.id);
+        : await disableAdminUser(u.id, reason);
       setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, ...updated } : x)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız');
@@ -99,7 +107,7 @@ export default function UsersPage() {
                       </p>
                       {u.disabledAt ? (
                         <span className="rounded bg-dracula-red/20 px-1.5 py-0.5 text-xs text-dracula-red">
-                          engelli
+                          {u.bannedAt ? 'yasaklı' : 'kapalı hesap'}
                         </span>
                       ) : null}
                       {u.isPlatformAdmin ? (
@@ -130,7 +138,7 @@ export default function UsersPage() {
                       onClick={() => void toggleDisable(u)}
                       className="rounded border border-dracula-orange px-2 py-1 text-xs text-dracula-orange hover:bg-dracula-orange/10 disabled:opacity-40"
                     >
-                      {u.disabledAt ? 'Etkinleştir' : 'Engelle'}
+                      {u.bannedAt ? 'Yasağı kaldır' : u.disabledAt ? 'Etkinleştir' : 'Yasakla'}
                     </button>
                   </div>
                 </li>

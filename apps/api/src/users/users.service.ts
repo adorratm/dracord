@@ -472,6 +472,7 @@ export class UsersService {
   async reactivateAccount(userId: string): Promise<PublicUser> {
     const user = await this.em.findOne(User, { where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
+    if (user.bannedAt) throw new ForbiddenException('Bu hesap Dracord yönetimi tarafından yasaklandı');
     user.disabledAt = null;
     await this.em.save(User, user);
     return toPublicUser(user);

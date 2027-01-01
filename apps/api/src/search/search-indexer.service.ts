@@ -101,6 +101,15 @@ export class SearchIndexerService implements OnModuleInit {
     }
   }
 
+  async deleteGuild(guildId: string) {
+    if (!this.es.client || !this.es.isReady()) return;
+    try {
+      await this.es.client.delete({ index: IDX_GUILDS, id: guildId, refresh: false });
+    } catch {
+      // ignore missing
+    }
+  }
+
   async indexGuild(guild: {
     id: string;
     name: string;

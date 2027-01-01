@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EntityManager } from 'typeorm';
+import { EntityManager, IsNull, Not } from 'typeorm';
 import type { GuildEventDto } from '@dracord/types';
 import { GuildEvent } from '@/database/entities/guild-event.entity';
 import { GuildMember } from '@/database/entities/guild-member.entity';
@@ -36,6 +36,9 @@ export class GuildEventsService {
   }
 
   private async ensureMember(guildId: string, userId: string): Promise<void> {
+    if (await this.em.exists(Guild, { where: { id: guildId, closedAt: Not(IsNull()) } })) {
+      throw new ForbiddenException('Bu sunucu Dracord yönetimi tarafından kapatıldı');
+    }
     const m = await this.em.findOne(GuildMember, { where: { guildId, userId } });
     if (!m) throw new ForbiddenException('Sunucu üyesi değilsin');
   }

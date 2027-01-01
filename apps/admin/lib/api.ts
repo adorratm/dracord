@@ -12,6 +12,8 @@ import { getAccessToken } from '@/lib/storage';
 export type PlatformAdminGuildDetail = GuildSummary & {
   memberCount: number;
   channelCount: number;
+  closedAt?: string | null;
+  closedReason?: string | null;
 };
 
 export type PlatformAdminMessageRow = {
@@ -82,6 +84,8 @@ async function adminFetch<T>(
 export type PlatformAdminUserRow = PublicUser & {
   email: string;
   disabledAt: string | null;
+  bannedAt?: string | null;
+  banReason?: string | null;
   createdAt: string;
   updatedAt: string;
   isPlatformAdmin: boolean;
@@ -136,10 +140,10 @@ export function updateAdminUser(
   });
 }
 
-export function disableAdminUser(userId: string): Promise<PlatformAdminUserDetail> {
+export function disableAdminUser(userId: string, reason?: string): Promise<PlatformAdminUserDetail> {
   return adminFetch(`/platform-admin/users/${userId}/disable`, {
     method: 'POST',
-    json: {},
+    json: { reason: reason || null },
   });
 }
 
@@ -200,7 +204,7 @@ export function unbanAdminUserFromGuild(
   });
 }
 
-export function deleteAdminUser(userId: string): Promise<{ ok: true }> {
+export function deleteAdminUser(userId: string): Promise<{ ok: true; transferredGuilds: number }> {
   return adminFetch(`/platform-admin/users/${userId}`, { method: 'DELETE' });
 }
 
@@ -215,6 +219,21 @@ export function listAllGuilds(): Promise<PlatformAdminGuildDetail[]> {
 
 export function getGuildDetail(guildId: string): Promise<PlatformAdminGuildDetail> {
   return adminFetch(`/platform-admin/guilds/${guildId}`);
+}
+
+export function closeGuild(guildId: string, reason?: string): Promise<PlatformAdminGuildDetail> {
+  return adminFetch(`/platform-admin/guilds/${guildId}/close`, {
+    method: 'POST',
+    json: { reason: reason || null },
+  });
+}
+
+export function openGuild(guildId: string): Promise<PlatformAdminGuildDetail> {
+  return adminFetch(`/platform-admin/guilds/${guildId}/open`, { method: 'POST', json: {} });
+}
+
+export function deleteGuild(guildId: string): Promise<{ ok: true }> {
+  return adminFetch(`/platform-admin/guilds/${guildId}`, { method: 'DELETE' });
 }
 
 export function listGuildChannels(guildId: string): Promise<ChannelSummary[]> {

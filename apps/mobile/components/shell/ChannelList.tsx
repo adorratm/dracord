@@ -8,6 +8,7 @@ import { Icon } from '../Icon';
 import { UserAvatar } from '../UserAvatar';
 
 function channelIconName(c: ChannelSummary) {
+  if (c.locked) return 'lock';
   if (c.type === 'VOICE') return 'volume_up';
   if (c.type === 'GAME' || c.type === 'WATCH_PARTY') return 'sports_esports';
   if (c.type === 'FORUM') return 'forum';

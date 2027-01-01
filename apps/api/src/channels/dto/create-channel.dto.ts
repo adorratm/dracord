@@ -46,4 +46,11 @@ export class CreateChannelDto {
   @IsString()
   @MaxLength(64)
   gameAppId?: string | null;
+
+  /** İsteğe bağlı kanal şifresi */
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @MaxLength(64)
+  password?: string | null;
 }

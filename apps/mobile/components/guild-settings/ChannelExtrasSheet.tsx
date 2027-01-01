@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { DracordClient } from '@dracord/sdk';
 import type { ChannelFollowDto, ChannelSummary } from '@dracord/types';
 import { colors } from '@dracord/app-theme';
+import { inputStyle } from '../../lib/ui';
 import { ChoiceRow, Msg, SectionTitle, ToggleRow, errText, type FormMsg } from '../form';
 
 export const SLOW_MODE_OPTIONS: Array<{ value: number; label: string }> = [
@@ -20,7 +21,7 @@ export const SLOW_MODE_OPTIONS: Array<{ value: number; label: string }> = [
 export const slowModeLabel = (sec: number | undefined | null): string | null =>
   sec && sec > 0 ? (SLOW_MODE_OPTIONS.find((o) => o.value === sec)?.label ?? `${sec} sn`) : null;
 
-/** B8 — metin kanalı: yavaş mod, duyuru kanalı, takip edenler (web `ChannelExtrasSettings`) */
+/** Kanal şifresi (her tür) + B8 — metin kanalı: yavaş mod, duyuru kanalı, takip edenler (web `ChannelExtrasSettings`) */
 export function ChannelExtrasSheet({
   client,
   channel,
@@ -32,6 +33,7 @@ export function ChannelExtrasSheet({
   onClose: () => void;
   onUpdated?: (c: ChannelSummary) => void;
 }) {
+  const [password, setPassword] = useState('');
   const [slow, setSlow] = useState(0);
   const [ann, setAnn] = useState(false);
   const [followers, setFollowers] = useState<ChannelFollowDto[]>([]);
@@ -40,19 +42,25 @@ export function ChannelExtrasSheet({
 
   useEffect(() => {
     if (!channel) return;
-    setMsg(null);
     setSlow(channel.slowModeSec ?? 0);
     setAnn(Boolean(channel.isAnnouncement));
+    if (channel.type !== 'TEXT') return;
     void client.listChannelFollowers(channel.id).then(setFollowers).catch(() => setFollowers([]));
     void client.listChannelFollowing(channel.id).then(setFollowing).catch(() => setFollowing([]));
   }, [client, channel]);
 
-  const save = async (patch: { slowModeSec?: number; isAnnouncement?: boolean }) => {
+  useEffect(() => {
+    setMsg(null);
+    setPassword('');
+  }, [channel?.id]);
+
+  const save = async (patch: { slowModeSec?: number; isAnnouncement?: boolean; password?: string | null }) => {
     if (!channel) return;
     setMsg(null);
     try {
       const c = await client.updateChannel(channel.id, patch);
       onUpdated?.(c);
+      if ('password' in patch) setPassword('');
       setMsg({ ok: true, text: 'Kaydedildi' });
     } catch (e) {
       setMsg({ ok: false, text: errText(e, 'Kaydedilemedi') });
@@ -75,6 +83,45 @@ export function ChannelExtrasSheet({
                 <Text style={{ color: colors.textMuted }}>Kapat</Text>
               </Pressable>
             </View>
+            <SectionTitle
+              hint={
+                channel?.hasPassword
+                  ? 'Şifre açık. Yeni şifre koyarsan herkese bir kez yeniden sorulur.'
+                  : 'Şifre koyarsan ilk kez girenlere sorulur; bir kez giren bir daha girmez.'
+              }
+            >
+              Kanal şifresi
+            </SectionTitle>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder={channel?.hasPassword ? 'Yeni şifre' : 'Şifre'}
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={64}
+              accessibilityLabel="Kanal şifresi"
+              style={inputStyle}
+            />
+            <View style={{ flexDirection: 'row', gap: 20, marginTop: 10 }}>
+              <Pressable
+                disabled={!password.trim()}
+                onPress={() => void save({ password: password.trim() })}
+                hitSlop={6}
+              >
+                <Text style={{ color: colors.primary, fontWeight: '700', opacity: password.trim() ? 1 : 0.5 }}>
+                  {channel?.hasPassword ? 'Şifreyi değiştir' : 'Şifre koy'}
+                </Text>
+              </Pressable>
+              {channel?.hasPassword ? (
+                <Pressable onPress={() => void save({ password: null })} hitSlop={6}>
+                  <Text style={{ color: colors.danger, fontWeight: '700' }}>Şifreyi kaldır</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {channel?.type === 'TEXT' ? (
+              <>
             <SectionTitle hint="Bir üye bu kanala bu sıklıktan fazla yazamaz. Moderatörler muaf.">Yavaş mod</SectionTitle>
             <ChoiceRow
               options={SLOW_MODE_OPTIONS}
@@ -118,6 +165,8 @@ export function ChannelExtrasSheet({
                     onPress={() => void client.unfollowChannel(f.id).then(() => setFollowing((x) => x.filter((y) => y.id !== f.id)))}
                   />
                 ))}
+              </>
+            ) : null}
               </>
             ) : null}
             <Msg msg={msg} />

@@ -60,6 +60,43 @@ export class SocketBroadcastService {
     }
   }
 
+  /** Kullanıcının bütün cihazlarındaki bağlantıyı kes (yasak / hesap silme) */
+  async disconnectUser(userId: string) {
+    if (!this.server) return;
+    try {
+      const socks = await this.server.in(`user:${userId}`).fetchSockets();
+      for (const s of socks) {
+        s.emit('session:revoked', { sessionId: (s.data as { user?: { sid?: string } })?.user?.sid ?? null });
+        s.disconnect(true);
+      }
+    } catch {
+      this.server.in(`user:${userId}`).disconnectSockets(true);
+    }
+  }
+
+  /** Kanal odasından artık erişimi olmayanların soketlerini çıkar */
+  async evictFromChannel(channelId: string, allowed: (userId: string) => Promise<boolean>) {
+    if (!this.server) return;
+    const room = `channel:${channelId}`;
+    try {
+      const verdict = new Map<string, boolean>();
+      for (const s of await this.server.in(room).fetchSockets()) {
+        const uid = (s.data as { user?: { sub?: string } })?.user?.sub ?? '';
+        if (!verdict.has(uid)) verdict.set(uid, Boolean(uid) && (await allowed(uid)));
+        if (!verdict.get(uid)) s.leave(room);
+      }
+    } catch {
+      // Kimin kaldığı bilinemiyorsa hepsini çıkar; yetkililer yeniden katılır
+      this.server.in(room).socketsLeave(room);
+    }
+  }
+
+  /** Kapatılan / silinen sunucunun bütün canlı odalarını boşalt */
+  clearGuildRooms(guildId: string, channelIds: string[]) {
+    const rooms = [`guild:${guildId}`, ...channelIds.map((id) => `channel:${id}`)];
+    for (const room of rooms) this.server?.in(room).socketsLeave(room);
+  }
+
   emitToUsers(userIds: string[], event: string, payload: unknown) {
     if (!this.server || !userIds.length) return;
     this.server.to(userIds.map((id) => `user:${id}`)).emit(event, payload);

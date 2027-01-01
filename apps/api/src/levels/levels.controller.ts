@@ -34,8 +34,8 @@ export class LevelsController {
   }
 
   @Get('config')
-  async config(@Param('guildId') guildId: string) {
-    return this.levels.getConfig(guildId);
+  config(@Param('guildId') guildId: string, @CurrentUser() user: JwtPayloadUser) {
+    return this.levels.getConfigFor(guildId, user.sub);
   }
 
   @Patch('config')

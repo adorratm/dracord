@@ -38,6 +38,7 @@ export { GuildOnboardingCompletion } from './guild-onboarding-completion.entity'
 export { ReactionRole } from './reaction-role.entity';
 export { LfgListing } from './lfg-listing.entity';
 export { ChannelFollow } from './channel-follow.entity';
+export { ChannelUnlock } from './channel-unlock.entity';
 export { GuildStarboard, StarboardEntry } from './guild-starboard.entity';
 export { Giveaway, GuildBirthdaySettings } from './giveaway.entity';
 export { GuildTicketSettings, Ticket } from './ticket.entity';

@@ -97,7 +97,9 @@ export default function UserDetailPage() {
             <div className="flex flex-wrap gap-2">
               {user.disabledAt ? (
                 <span className="rounded bg-dracula-red/20 px-2 py-1 text-xs text-dracula-red">
-                  Engelli · {new Date(user.disabledAt).toLocaleString('tr-TR')}
+                  {user.bannedAt ? 'Yasaklı' : 'Kapalı hesap'} ·{' '}
+                  {new Date(user.bannedAt ?? user.disabledAt).toLocaleString('tr-TR')}
+                  {user.banReason ? ` · ${user.banReason}` : ''}
                 </span>
               ) : (
                 <span className="rounded bg-dracula-green/20 px-2 py-1 text-xs text-dracula-green">
@@ -184,20 +186,23 @@ export default function UserDetailPage() {
                     className="rounded border border-dracula-green px-3 py-1.5 text-sm text-dracula-green hover:bg-dracula-green/10 disabled:opacity-50"
                     onClick={() => void run(async () => { await enableAdminUser(userId); })}
                   >
-                    Engeli kaldır
+                    {user.bannedAt ? 'Yasağı kaldır' : 'Hesabı aç'}
                   </button>
-                ) : (
+                ) : null}
+                {user.bannedAt ? null : (
                   <button
                     type="button"
                     disabled={busy || user.isPlatformAdmin}
                     className="rounded border border-dracula-orange px-3 py-1.5 text-sm text-dracula-orange hover:bg-dracula-orange/10 disabled:opacity-50"
                     onClick={() => {
-                      if (!window.confirm('Hesap engellensin mi? Giriş kapanır, oturumlar düşer.'))
-                        return;
-                      void run(async () => { await disableAdminUser(userId); });
+                      const reason = window.prompt(
+                        'Dracord’dan yasaklanacak: oturumları kapanır, giriş yapamaz. Neden (isteğe bağlı):',
+                      );
+                      if (reason === null) return;
+                      void run(async () => { await disableAdminUser(userId, reason.trim()); });
                     }}
                   >
-                    Engelle (platform ban)
+                    Dracord’dan yasakla
                   </button>
                 )}
                 <button
@@ -235,15 +240,19 @@ export default function UserDetailPage() {
                   onClick={() => {
                     if (
                       !window.confirm(
-                        'HESAP KALICI SİLİNECEK. Mesajlar ve üyelikler de silinir. Emin misin?',
+                        'HESAP KALICI SİLİNECEK. Mesajlar ve üyelikler de silinir, sahip olduğu sunucular sana geçer. Kişi aynı e-postayla yeniden kayıt olabilir; gelmesini istemiyorsan yasakla. Emin misin?',
                       )
                     )
                       return;
                     if (!window.confirm(`Son onay: @${user.username} silinsin mi?`)) return;
-                    void run(async () => {
-                      await deleteAdminUser(userId);
-                      router.push('/users');
-                    });
+                    setBusy(true);
+                    setError(null);
+                    deleteAdminUser(userId)
+                      .then(() => router.push('/users'))
+                      .catch((err: unknown) =>
+                        setError(err instanceof Error ? err.message : 'Hesap silinemedi'),
+                      )
+                      .finally(() => setBusy(false));
                   }}
                 >
                   Hesabı sil

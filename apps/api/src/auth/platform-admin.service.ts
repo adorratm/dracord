@@ -4,8 +4,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EntityManager } from 'typeorm';
-import { isAdminEmail } from '@/auth/admin-emails';
+import { EntityManager, In } from 'typeorm';
+import { isAdminEmail, parseAdminEmails } from '@/auth/admin-emails';
 import { User } from '@/database/entities/user.entity';
 
 /** Platform admin (ADMIN_EMAILS) — tüm sunucularda God-mode. */
@@ -27,6 +27,13 @@ export class PlatformAdminService {
       select: { id: true, email: true },
     });
     return this.isPlatformAdminByEmail(user?.email);
+  }
+
+  async listAdminIds(): Promise<string[]> {
+    const emails = parseAdminEmails(this.config);
+    if (!emails.length) return [];
+    const rows = await this.em.find(User, { where: { email: In(emails) }, select: { id: true } });
+    return rows.map((u) => u.id);
   }
 
   async assertIsPlatformAdmin(userId: string): Promise<void> {

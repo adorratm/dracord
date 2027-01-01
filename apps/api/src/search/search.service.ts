@@ -1,7 +1,8 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import type { SearchHit, SearchResponse } from '@dracord/types';
-import { EntityManager } from 'typeorm';
+import { EntityManager, IsNull, Not } from 'typeorm';
 import { Channel } from '@/database/entities/channel.entity';
+import { ChannelUnlock } from '@/database/entities/channel-unlock.entity';
 import { DMChannelMember } from '@/database/entities/dm-channel-member.entity';
 import { Friendship } from '@/database/entities/friendship.entity';
 import { Guild } from '@/database/entities/guild.entity';
@@ -120,6 +121,35 @@ export class SearchService {
     }
   }
 
+  private async openGuildIds(userId: string): Promise<string[]> {
+    const rows = await this.em
+      .createQueryBuilder(GuildMember, 'gm')
+      .innerJoin(Guild, 'g', 'g.id = gm.guildId AND g.closedAt IS NULL')
+      .select('gm.guildId', 'guildId')
+      .where('gm.userId = :userId', { userId })
+      .getRawMany<{ guildId: string }>();
+    return rows.map((r) => r.guildId);
+  }
+
+  private async closedGuildIds(): Promise<string[]> {
+    const rows = await this.em.find(Guild, { where: { closedAt: Not(IsNull()) }, select: { id: true } });
+    return rows.map((g) => g.id);
+  }
+
+  /** Şifresi olan ve kullanıcının henüz açmadığı kanallar; mesajları aramada çıkmaz */
+  private async lockedChannelIds(userId: string, guildIds: string[]): Promise<string[]> {
+    if (!guildIds.length) return [];
+    const rows = await this.em
+      .createQueryBuilder(Channel, 'c')
+      .leftJoin(ChannelUnlock, 'u', 'u.channelId = c.id AND u.userId = :userId', { userId })
+      .select('c.id', 'id')
+      .where('c.guildId IN (:...guildIds)', { guildIds })
+      .andWhere('c.passwordHash IS NOT NULL')
+      .andWhere('u.userId IS NULL')
+      .getRawMany<{ id: string }>();
+    return rows.map((r) => r.id);
+  }
+
   /** Elasticsearch kapalıyken sunucu / kanal / kullanıcı (üyelik + ILIKE) */
   private async dbFallbackSearch(
     userId: string,
@@ -136,11 +166,7 @@ export class SearchService {
     const like = `%${query.replace(/[%_]/g, '')}%`;
     const hits: SearchHit[] = [];
 
-    const memberships = await this.em.find(GuildMember, {
-      where: { userId },
-      select: { guildId: true },
-    });
-    const memberGuildIds = memberships.map((m) => m.guildId);
+    const memberGuildIds = await this.openGuildIds(userId);
 
     if (types.has('guilds') && memberGuildIds.length) {
       const guildRows = await this.em
@@ -247,13 +273,8 @@ export class SearchService {
     const types = normalizeSearchTypes(opts.types);
     const isAdmin = Boolean(opts.platformAdmin);
 
-    const memberships = isAdmin
-      ? []
-      : await this.em.find(GuildMember, {
-          where: { userId },
-          select: { guildId: true },
-        });
-    const memberGuildIds = memberships.map((m) => m.guildId);
+    const memberGuildIds = isAdmin ? [] : await this.openGuildIds(userId);
+    const closedGuildIds = isAdmin ? [] : await this.closedGuildIds();
 
     const dmMemberships = isAdmin
       ? []
@@ -335,6 +356,7 @@ export class SearchService {
                   { term: { discoverable: true } },
                 ],
                 minimum_should_match: 1,
+                must_not: closedGuildIds.length ? [{ ids: { values: closedGuildIds } }] : [],
               },
             },
       });
@@ -381,11 +403,8 @@ export class SearchService {
           },
         },
       ];
-      if (opts.guildId) {
-        must.push({ term: { guildId: opts.guildId } });
-      } else if (!isAdmin) {
-        must.push({ terms: { guildId: memberGuildIds } });
-      }
+      if (opts.guildId) must.push({ term: { guildId: opts.guildId } });
+      if (!isAdmin) must.push({ terms: { guildId: memberGuildIds } });
       const res = await client.search({
         index: IDX_CHANNELS,
         size: limit,
@@ -466,13 +485,11 @@ export class SearchService {
 
     if (types.has('messages')) {
       const accessShould: object[] = [];
-      if (opts.channelId) {
-        accessShould.push({ term: { channelId: opts.channelId } });
-      } else if (opts.guildId) {
-        accessShould.push({ term: { guildId: opts.guildId } });
-      } else if (isAdmin) {
-        // platform admin: tüm mesajlar
-      } else {
+      // Kapsam daraltır, erişim vermez: üyelik süzgeci her zaman ayrıca uygulanır
+      const scope: object[] = [];
+      if (opts.channelId) scope.push({ term: { channelId: opts.channelId } });
+      else if (opts.guildId) scope.push({ term: { guildId: opts.guildId } });
+      if (!isAdmin) {
         if (memberGuildIds.length) {
           accessShould.push({ terms: { guildId: memberGuildIds } });
         }
@@ -482,6 +499,7 @@ export class SearchService {
       }
       const canSearchMessages = isAdmin || accessShould.length > 0;
       if (canSearchMessages) {
+        const lockedIds = isAdmin ? [] : await this.lockedChannelIds(userId, memberGuildIds);
         const escaped = query.replace(/([+\-=&|><!(){}\[\]^"~*?:\\/])/g, '\\$1');
         const res = await client.search({
           index: IDX_MESSAGES,
@@ -531,9 +549,13 @@ export class SearchService {
                   },
                 },
               ],
-              ...(accessShould.length
-                ? { filter: [{ bool: { should: accessShould, minimum_should_match: 1 } }] }
-                : {}),
+              filter: [
+                ...scope,
+                ...(accessShould.length
+                  ? [{ bool: { should: accessShould, minimum_should_match: 1 } }]
+                  : []),
+              ],
+              must_not: lockedIds.length ? [{ terms: { channelId: lockedIds } }] : [],
             },
           },
           highlight: {

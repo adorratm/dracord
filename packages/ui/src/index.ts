@@ -176,6 +176,8 @@ export type { FriendsHubProps, FriendsTab, FriendRow } from './components/Friend
 
 export { VoiceStage } from './components/VoiceStage';
 export { ParticipantVideo } from './components/ParticipantVideo';
+export { ChannelPasswordForm } from './components/ChannelPasswordForm';
+export { PlatformAdminDialog, type PlatformAdminAction } from './components/PlatformAdminDialog';
 export { RemoteControlSurface } from './components/RemoteControlSurface';
 export type {
   RemoteControlPointerEvent,

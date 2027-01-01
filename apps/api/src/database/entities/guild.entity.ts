@@ -67,6 +67,13 @@ export class Guild extends CuidEntity {
   @Column({ type: 'varchar', length: 16, nullable: true })
   badgeEmoji!: string | null;
 
+  /** Platform yöneticisi kapattı: yönetim paneli dışında hiçbir yoldan erişilemez */
+  @Column({ type: 'timestamptz', nullable: true })
+  closedAt!: Date | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  closedReason!: string | null;
+
   /** Aktif sunucu takviyesi sayısı */
   @Column({ type: 'int', default: 0 })
   boostCount!: number;

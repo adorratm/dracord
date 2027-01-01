@@ -17,6 +17,8 @@ export function ServerMenu({
   onCreateChannel,
   onCreateCategory,
   onLeave,
+  onPlatformClose,
+  onPlatformDelete,
 }: {
   open: boolean;
   serverName: string;
@@ -32,6 +34,9 @@ export function ServerMenu({
   onCreateChannel?: () => void;
   onCreateCategory?: () => void;
   onLeave?: () => void;
+  /** yalnız platform yöneticisi */
+  onPlatformClose?: () => void;
+  onPlatformDelete?: () => void;
 }) {
   return (
     <Modal visible={open} animationType="slide" transparent onRequestClose={onClose}>
@@ -97,6 +102,12 @@ export function ServerMenu({
           ) : null}
           {onLeave ? (
             <MenuItem icon="logout" label="Sunucudan ayrıl" onPress={onLeave} danger />
+          ) : null}
+          {onPlatformClose ? (
+            <MenuItem icon="lock" label="Sunucuyu kapat (yönetim)" onPress={onPlatformClose} danger />
+          ) : null}
+          {onPlatformDelete ? (
+            <MenuItem icon="delete" label="Sunucuyu kalıcı sil (yönetim)" onPress={onPlatformDelete} danger />
           ) : null}
           <MenuItem icon="close" label="Kapat" onPress={onClose} muted />
         </Pressable>

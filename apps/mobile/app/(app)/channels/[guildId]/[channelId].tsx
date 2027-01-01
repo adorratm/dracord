@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import type { ChannelSummary } from '@dracord/types';
+import { needsChannelPassword } from '@dracord/sdk';
 import { colors } from '@dracord/app-theme';
-import { useAuth } from '../../../../lib/auth';
+import { useGuildChannel } from '../../../../lib/useGuildChannel';
+import { ChannelPasswordView } from '../../../../components/ChannelPasswordView';
 import { ChatView } from '../../../../components/ChatView';
 import { Icon } from '../../../../components/Icon';
 import { GuildOnboardingSheet } from '../../../../components/GuildOnboardingSheet';
@@ -15,17 +16,13 @@ export default function ChannelScreen() {
     channelId: string;
     around?: string;
   }>();
-  const { client } = useAuth();
   const router = useRouter();
   const { setActiveChannelId } = useAppShell();
-  const [channel, setChannel] = useState<ChannelSummary | null>(null);
+  const { channel, unlock } = useGuildChannel(guildId, channelId);
 
   useEffect(() => {
     setActiveChannelId(channelId);
-    void client.getGuildChannels(guildId).then((list) => {
-      setChannel(list.find((c) => c.id === channelId) ?? null);
-    });
-  }, [client, guildId, channelId, setActiveChannelId]);
+  }, [channelId, setActiveChannelId]);
 
   if (!channel) {
     return (
@@ -33,6 +30,16 @@ export default function ChannelScreen() {
         <Stack.Screen options={{ headerShown: false }} />
         <ShellHeader title="Kanal" showChannels showMembers />
         <Text style={{ color: colors.textMuted, padding: 16 }}>Kanal yükleniyor…</Text>
+      </View>
+    );
+  }
+
+  if (needsChannelPassword(channel)) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ShellHeader title={channel.name} showChannels showMembers />
+        <ChannelPasswordView key={channel.id} name={channel.name} onUnlock={unlock} />
       </View>
     );
   }

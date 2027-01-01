@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EntityManager, ILike } from 'typeorm';
+import { EntityManager, ILike, IsNull, Not } from 'typeorm';
 import type {
   CategoryDto,
   DiscoverCategory,
@@ -222,7 +222,7 @@ export class GuildsService {
     everyoneId: string,
   ): Promise<MemberPermContext | null> {
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
-    if (!guild) return null;
+    if (!guild || guild.closedAt) return null;
 
     const isOwner = guild.ownerId === userId;
     const isPlatformAdmin = await this.platformAdmin.isPlatformAdmin(userId);
@@ -304,6 +304,7 @@ export class GuildsService {
   async listForUser(userId: string): Promise<GuildSummary[]> {
     if (await this.platformAdmin.isPlatformAdmin(userId)) {
       const all = await this.em.find(Guild, {
+        where: { closedAt: IsNull() },
         order: { name: 'ASC' },
         select: {
           id: true,
@@ -322,7 +323,7 @@ export class GuildsService {
       where: { userId },
       relations: { guild: true },
     });
-    return memberships.map((m) => this.toSummary(m.guild));
+    return memberships.filter((m) => !m.guild.closedAt).map((m) => this.toSummary(m.guild));
   }
 
   async discover(q?: string, category?: string): Promise<GuildSummary[]> {
@@ -330,6 +331,7 @@ export class GuildsService {
     const qb = this.em
       .createQueryBuilder(Guild, 'g')
       .where('g.discoverable = true')
+      .andWhere('g.closedAt IS NULL')
       .orderBy('CASE WHEN g.discoverPinnedAt IS NULL THEN 1 ELSE 0 END', 'ASC')
       .addOrderBy('g.discoverPinOrder', 'ASC', 'NULLS LAST')
       .addOrderBy('g.discoverPinnedAt', 'DESC', 'NULLS LAST')
@@ -728,6 +730,7 @@ export class GuildsService {
   async deleteGuild(guildId: string, userId: string): Promise<void> {
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
     if (!guild) throw new NotFoundException('Guild not found');
+    this.assertOpen(guild);
     const isOwner = guild.ownerId === userId;
     const isAdmin =
       !isOwner &&
@@ -822,6 +825,7 @@ export class GuildsService {
     if (invite.maxUses != null && invite.uses >= invite.maxUses) {
       throw new BadRequestException('Davet kullanım limiti dolmuş');
     }
+    this.assertOpen(invite.guild);
     await this.assertNotBanned(invite.guildId, userId);
 
     const existing = await this.em.findOne(GuildMember, {
@@ -843,6 +847,7 @@ export class GuildsService {
   }
 
   private async joinViaVanity(guild: Guild, userId: string, code: string): Promise<GuildSummary> {
+    this.assertOpen(guild);
     await this.assertNotBanned(guild.id, userId);
     const existing = await this.em.findOne(GuildMember, { where: { guildId: guild.id, userId } });
     if (!existing) {
@@ -859,7 +864,7 @@ export class GuildsService {
   async getPublicPage(slug: string): Promise<GuildPublicPageDto> {
     const v = normalizeVanityCode(slug);
     const guild = v ? await this.em.findOne(Guild, { where: { vanityCode: v } }) : null;
-    if (!guild || !guild.publicPage) throw new NotFoundException('Sayfa bulunamadı');
+    if (!guild || !guild.publicPage || guild.closedAt) throw new NotFoundException('Sayfa bulunamadı');
     const [memberCount, voice, channels] = await Promise.all([
       this.em.count(GuildMember, { where: { guildId: guild.id } }),
       this.voicePresence.listGuildVoice(guild.id).catch(() => ({}) as Record<string, unknown[]>),
@@ -899,6 +904,7 @@ export class GuildsService {
     await this.ensureUsernameConfirmed(userId);
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
     if (!guild) throw new NotFoundException('Guild not found');
+    this.assertOpen(guild);
     if (!guild.discoverable) {
       throw new ForbiddenException('Bu sunucu keşiften katılmaya açık değil');
     }
@@ -997,7 +1003,23 @@ export class GuildsService {
     return out;
   }
 
+  /** Kapatılan sunucuya yönetim paneli dışında kimse erişemez (platform yöneticisi dahil) */
+  private assertOpen(guild: Pick<Guild, 'closedAt'> | null): void {
+    if (guild?.closedAt) throw new ForbiddenException('Bu sunucu Dracord yönetimi tarafından kapatıldı');
+  }
+
+  private async assertGuildOpen(guildId: string): Promise<void> {
+    this.assertOpen(
+      await this.em.findOne(Guild, { where: { id: guildId }, select: { id: true, closedAt: true } }),
+    );
+  }
+
+  async isGuildClosed(guildId: string): Promise<boolean> {
+    return this.em.exists(Guild, { where: { id: guildId, closedAt: Not(IsNull()) } });
+  }
+
   async ensureMember(guildId: string, userId: string): Promise<void> {
+    await this.assertGuildOpen(guildId);
     if (await this.platformAdmin.isPlatformAdmin(userId)) return;
     const member = await this.em.findOne(GuildMember, {
       where: { guildId, userId },
@@ -1211,6 +1233,7 @@ export class GuildsService {
   async requireOwner(guildId: string, userId: string): Promise<Guild> {
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
     if (!guild) throw new NotFoundException('Guild not found');
+    this.assertOpen(guild);
     if (guild.ownerId === userId) return guild;
     if (await this.platformAdmin.isPlatformAdmin(userId)) return guild;
     throw new ForbiddenException('Only the owner can manage this guild');
@@ -1223,6 +1246,7 @@ export class GuildsService {
   ): Promise<Guild> {
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
     if (!guild) throw new NotFoundException('Guild not found');
+    this.assertOpen(guild);
     if (guild.ownerId === userId) return guild;
     if (await this.platformAdmin.isPlatformAdmin(userId)) return guild;
 
@@ -1238,6 +1262,7 @@ export class GuildsService {
     userId: string,
     permission: string,
   ): Promise<boolean> {
+    if (await this.isGuildClosed(guildId)) return false;
     if (await this.platformAdmin.isPlatformAdmin(userId)) return true;
 
     const member = await this.em.findOne(GuildMember, {

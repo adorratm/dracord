@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { GuildsModule } from '@/guilds/guilds.module';
 import { AuthModule } from '@/auth/auth.module';
 import { ModerationModule } from '@/moderation/moderation.module';
 import { PlatformModule } from '@/platform/platform.module';
@@ -13,6 +14,7 @@ import { ClientErrorsModule } from '@/client-errors/client-errors.module';
 @Module({
   imports: [
     AuthModule,
+    GuildsModule,
     VoicePresenceModule,
     SearchModule,
     ModerationModule,

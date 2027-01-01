@@ -61,6 +61,11 @@ export class LevelsService {
 
   // ── config ──────────────────────────────────────────────────────
 
+  async getConfigFor(guildId: string, viewerId: string): Promise<GuildLevelConfigDto> {
+    await this.guilds.ensureMember(guildId, viewerId);
+    return this.getConfig(guildId);
+  }
+
   async getConfig(guildId: string): Promise<GuildLevelConfigDto> {
     const hit = this.cfgCache.get(guildId);
     if (hit && Date.now() - hit.at < 30_000) return hit.cfg;

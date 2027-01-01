@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { colors } from '@dracord/app-theme';
+import { inputStyle } from '../lib/ui';
 
 export type ConfirmRequest = {
   title: string;
@@ -11,7 +12,20 @@ export type ConfirmRequest = {
   destructive?: boolean;
   /** Yalnızca Tamam */
   notice?: boolean;
+  /** Metin kutusu; onayda `onSubmit` beklenir, hata pencerede gösterilir */
+  input?: {
+    placeholder: string;
+    secure?: boolean;
+    /** Kutu boşken onay kapalı */
+    required?: boolean;
+    /** Onay için bu kelime yazılmalı */
+    mustEqual?: string;
+    onSubmit: (text: string) => Promise<unknown>;
+  };
 };
+
+/** SİL / sil / SIL aynı sayılsın */
+const foldTr = (s: string) => s.replace(/[İIı]/g, 'i').toLowerCase();
 
 type ActiveConfirm = ConfirmRequest & {
   resolve: (ok: boolean) => void;
@@ -25,7 +39,8 @@ export function confirmDialog(req: ConfirmRequest): Promise<boolean> {
   return new Promise((resolve) => {
     pending?.resolve(false);
     pending = { ...req, resolve };
-    notify?.(pending);
+    // iOS kapanmakta olan bir pencerenin üstüne yenisini açmaz; önce o kapansın
+    setTimeout(() => notify?.(pending), Platform.OS === 'ios' ? 350 : 0);
   });
 }
 
@@ -41,6 +56,15 @@ export function noticeDialog(title: string, message?: string): Promise<void> {
 /** App kökünde bir kez mount et */
 export function ConfirmModalHost() {
   const [active, setActive] = useState<ActiveConfirm | null>(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setText('');
+    setBusy(false);
+    setError(null);
+  }, [active]);
 
   useEffect(() => {
     notify = setActive;
@@ -58,8 +82,36 @@ export function ConfirmModalHost() {
     setActive(null);
   };
 
+  const input = active.input;
+  const trimmed = text.trim();
+  const ready =
+    !busy &&
+    (!input?.required || Boolean(trimmed)) &&
+    (!input?.mustEqual || foldTr(trimmed) === foldTr(input.mustEqual));
+
+  const confirm = () => {
+    if (!ready) return;
+    if (!input) {
+      close(true);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    input
+      .onSubmit(trimmed)
+      .then(() => close(true))
+      .catch((e: unknown) => {
+        setBusy(false);
+        setError(e instanceof Error ? e.message : 'İşlem yapılamadı');
+      });
+  };
+
   return (
     <Modal visible animationType="fade" transparent onRequestClose={() => close(false)}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
       <Pressable
         style={{
           flex: 1,
@@ -88,6 +140,22 @@ export function ConfirmModalHost() {
               {active.message}
             </Text>
           ) : null}
+          {input ? (
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              placeholder={input.placeholder}
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry={input.secure}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+              maxLength={300}
+              onSubmitEditing={confirm}
+              style={inputStyle}
+            />
+          ) : null}
+          {error ? <Text style={{ color: colors.danger, fontSize: 13 }}>{error}</Text> : null}
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
             {!active.notice ? (
               <Pressable
@@ -107,9 +175,11 @@ export function ConfirmModalHost() {
               </Pressable>
             ) : null}
             <Pressable
-              onPress={() => close(true)}
+              onPress={confirm}
+              disabled={!ready}
               style={{
                 flex: 1,
+                opacity: ready ? 1 : 0.5,
                 height: 44,
                 borderRadius: 12,
                 backgroundColor: active.destructive ? colors.danger : colors.primary,
@@ -123,12 +193,13 @@ export function ConfirmModalHost() {
                   fontWeight: '700',
                 }}
               >
-                {active.confirmLabel ?? (active.notice ? 'Tamam' : 'Onayla')}
+                {busy ? '…' : (active.confirmLabel ?? (active.notice ? 'Tamam' : 'Onayla'))}
               </Text>
             </Pressable>
           </View>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

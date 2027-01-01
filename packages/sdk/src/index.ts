@@ -49,6 +49,11 @@ function resolveDefaultBaseUrl(): string {
   return fromEnv || 'http://localhost:4000';
 }
 
+/** Kullanıcı bu kanalın şifresini henüz girmedi mi */
+export function needsChannelPassword(ch: Pick<ChannelSummary, 'hasPassword' | 'unlocked'> | null | undefined): boolean {
+  return Boolean(ch?.hasPassword) && ch?.unlocked === false;
+}
+
 /** Paylaşılabilir tam davet adresi; eski sunucular yalnız `/invite/KOD` döndürür */
 export function absoluteInviteUrl(invite: Pick<GuildInviteDto, 'code' | 'url'>): string {
   return /^https?:\/\//i.test(invite.url ?? '') ? invite.url : `https://dracord.com.tr/invite/${invite.code}`;
@@ -769,12 +774,46 @@ export class DracordClient {
       gameKind?: GameChannelKind | null;
       /** gameKind 'app' için zorunlu */
       gameAppId?: string | null;
+      password?: string | null;
     },
   ): Promise<ChannelSummary> {
     return this.request(`/guilds/${guildId}/channels`, {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  }
+
+  /** Kanal şifresini gir; bir kez doğru girilince şifre değişene dek tekrar sorulmaz */
+  async unlockChannel(channelId: string, password: string): Promise<ChannelSummary> {
+    return this.request(`/channels/${channelId}/unlock`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  }
+
+  /** Platform yöneticisi: hesabı yasakla (bütün cihazlardan düşer, yeniden giremez) */
+  async adminBanUser(userId: string, reason?: string): Promise<void> {
+    await this.request(`/platform-admin/users/${userId}/disable`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    });
+  }
+
+  /** Platform yöneticisi: hesabı kalıcı sil; sahip olduğu sunucular sana geçer */
+  async adminDeleteUser(userId: string): Promise<{ ok: true; transferredGuilds: number }> {
+    return this.request(`/platform-admin/users/${userId}`, { method: 'DELETE' });
+  }
+
+  /** Platform yöneticisi: sunucuyu kapat (yönetim panelinden yeniden açılabilir) */
+  async adminCloseGuild(guildId: string, reason?: string): Promise<void> {
+    await this.request(`/platform-admin/guilds/${guildId}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || null }),
+    });
+  }
+
+  async adminDeleteGuild(guildId: string): Promise<void> {
+    await this.request(`/platform-admin/guilds/${guildId}`, { method: 'DELETE' });
   }
 
   async updateChannel(
@@ -2647,6 +2686,24 @@ export class DracordClient {
     sock.on(SocketEvents.GUILD_ROLES_UPDATE, handler);
     return () => {
       sock.off(SocketEvents.GUILD_ROLES_UPDATE, handler);
+    };
+  }
+
+  /** Üyesi olduğum sunucu yönetimce kapatıldı / açıldı / silindi */
+  onGuildAccess(handler: (p: import('@dracord/types').GuildAccessPayload) => void): () => void {
+    const sock = this.connectSocket();
+    sock.on(SocketEvents.GUILD_ACCESS, handler);
+    return () => {
+      sock.off(SocketEvents.GUILD_ACCESS, handler);
+    };
+  }
+
+  /** Bir kanala şifre kondu, değişti ya da kaldırıldı */
+  onChannelAccess(handler: (p: import('@dracord/types').ChannelAccessPayload) => void): () => void {
+    const sock = this.connectSocket();
+    sock.on(SocketEvents.CHANNEL_ACCESS, handler);
+    return () => {
+      sock.off(SocketEvents.CHANNEL_ACCESS, handler);
     };
   }
 

@@ -134,13 +134,16 @@ export class PlatformAdminController {
   disableUser(
     @Param('userId') userId: string,
     @Req() req: { user: { sub: string } },
+    @Body() body: { reason?: string | null },
   ) {
-    return this.admin.disableUser(req.user.sub, userId);
+    return this.audited(req, 'user.ban', userId, { reason: body?.reason }, () =>
+      this.admin.disableUser(req.user.sub, userId, body?.reason),
+    );
   }
 
   @Post('users/:userId/enable')
-  enableUser(@Param('userId') userId: string) {
-    return this.admin.enableUser(userId);
+  enableUser(@Param('userId') userId: string, @Req() req: { user: { sub: string } }) {
+    return this.audited(req, 'user.unban', userId, {}, () => this.admin.enableUser(userId));
   }
 
   @Post('users/:userId/revoke-sessions')
@@ -197,12 +200,46 @@ export class PlatformAdminController {
     @Param('userId') userId: string,
     @Req() req: { user: { sub: string } },
   ) {
-    return this.admin.deleteUser(req.user.sub, userId);
+    return this.audited(req, 'user.delete', userId, {}, () => this.admin.deleteUser(req.user.sub, userId));
   }
 
   @Get('guilds/:guildId')
   getGuild(@Param('guildId') guildId: string) {
     return this.admin.getGuild(guildId);
+  }
+
+  @Post('guilds/:guildId/close')
+  closeGuild(
+    @Param('guildId') guildId: string,
+    @Req() req: { user: { sub: string } },
+    @Body() body: { reason?: string | null },
+  ) {
+    return this.audited(req, 'guild.close', guildId, { reason: body?.reason }, () =>
+      this.admin.closeGuild(guildId, body?.reason),
+    );
+  }
+
+  @Post('guilds/:guildId/open')
+  openGuild(@Param('guildId') guildId: string, @Req() req: { user: { sub: string } }) {
+    return this.audited(req, 'guild.open', guildId, {}, () => this.admin.openGuild(guildId));
+  }
+
+  @Delete('guilds/:guildId')
+  deleteGuild(@Param('guildId') guildId: string, @Req() req: { user: { sub: string } }) {
+    return this.audited(req, 'guild.delete', guildId, {}, () => this.admin.deleteGuild(guildId));
+  }
+
+  /** Geri alınması zor işlemlerde kimin ne yaptığı kalsın */
+  private async audited<T>(
+    req: { user: { sub: string } },
+    action: string,
+    targetId: string,
+    meta: Record<string, unknown>,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const out = await fn();
+    void this.platformAudit.record({ action, actorUserId: req.user.sub, targetId, meta });
+    return out;
   }
 
   @Post('guilds/:guildId/discover-pin')

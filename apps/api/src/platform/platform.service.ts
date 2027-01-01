@@ -403,7 +403,7 @@ export class PlatformService {
     });
     if (!member) throw new ForbiddenException('Bot bu sunucunun üyesi değil');
     const guild = await this.em.findOne(Guild, { where: { id: guildId } });
-    if (!guild) throw new NotFoundException('Sunucu yok');
+    if (!guild || guild.closedAt) throw new NotFoundException('Sunucu yok');
     return {
       id: guild.id,
       name: guild.name,

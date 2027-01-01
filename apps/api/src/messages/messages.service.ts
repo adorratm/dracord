@@ -937,6 +937,7 @@ export class MessagesService {
 
   /** B8 — copy a new announcement into every following channel (as Dracord-Bot, with the source) */
   private async crosspostAnnouncement(source: Channel, message: Message): Promise<void> {
+    if (source.passwordHash) return;
     const follows = await this.em.find(ChannelFollow, { where: { sourceChannelId: source.id } });
     if (follows.length === 0) return;
     const guild = source.guildId ? await this.em.findOne(Guild, { where: { id: source.guildId }, select: { id: true, name: true } }) : null;
@@ -980,8 +981,8 @@ export class MessagesService {
   /** B9 — enough of the board emoji → copy to the starboard; keep its count up to date */
   private async updateStarboard(message: Message, emoji: string): Promise<void> {
     if (message.authorId === DRACORD_BOT_USER_ID) return;
-    const channel = await this.em.findOne(Channel, { where: { id: message.channelId }, select: { id: true, guildId: true, name: true } });
-    if (!channel?.guildId) return;
+    const channel = await this.em.findOne(Channel, { where: { id: message.channelId }, select: { id: true, guildId: true, name: true, passwordHash: true } });
+    if (!channel?.guildId || channel.passwordHash) return;
     const cfg = await this.em.findOne(GuildStarboard, { where: { guildId: channel.guildId } });
     if (!cfg?.enabled || !cfg.channelId || cfg.emoji !== emoji) return;
     if (channel.id === cfg.channelId || cfg.ignoredChannelIds.includes(channel.id)) return;
@@ -1359,8 +1360,11 @@ export class MessagesService {
       const ch = row.channelId
         ? await this.em.findOne(Channel, { where: { id: row.channelId } })
         : null;
+      const readable = message ? await this.channels.canAccess(message.channelId, row.userId) : false;
       const snippet = message?.deletedAt
         ? 'Mesaj artık yok'
+        : message && !readable
+        ? 'Bu mesajın kanalına şu an erişimin yok'
         : (message?.content ?? '').trim().slice(0, 120) || 'Mesaj hatırlatması';
       const link =
         row.guildId && row.channelId
@@ -1396,7 +1400,7 @@ export class MessagesService {
     viewerId: string,
   ): Promise<MessageReminderDto> {
     let msgDto: MessageDto | null = null;
-    if (message && !message.deletedAt) {
+    if (message && !message.deletedAt && (await this.channels.canAccess(message.channelId, viewerId))) {
       const reactions = await this.em.find(Reaction, {
         where: { messageId: message.id },
         relations: { user: true },
@@ -1421,6 +1425,13 @@ export class MessagesService {
     };
   }
 
+  /** Kaydedilen mesajın kanalına erişim sonradan kapanmış olabilir (şifre, kapatılan sunucu, yetki) */
+  private async readableChannelIds(channelIds: string[], userId: string): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const id of new Set(channelIds)) if (await this.channels.canAccess(id, userId)) out.add(id);
+    return out;
+  }
+
   async listBookmarks(userId: string, limit = 50): Promise<MessageBookmarkDto[]> {
     const take = Math.min(Math.max(limit, 1), 100);
     const rows = await this.em.find(MessageBookmark, {
@@ -1429,10 +1440,12 @@ export class MessagesService {
       take,
     });
     if (!rows.length) return [];
-    const messages = await this.em.find(Message, {
+    const found = await this.em.find(Message, {
       where: { id: In(rows.map((r) => r.messageId)), deletedAt: IsNull() },
       relations: { author: true },
     });
+    const readable = await this.readableChannelIds(found.map((m) => m.channelId), userId);
+    const messages = found.filter((m) => readable.has(m.channelId));
     const msgById = new Map(messages.map((m) => [m.id, m]));
     const channelIds = [...new Set(messages.map((m) => m.channelId))];
     const channels = channelIds.length
@@ -1467,7 +1480,7 @@ export class MessagesService {
     authorId: string,
   ): Promise<NotificationDto[]> {
     const inputs: Parameters<NotificationsService['createMany']>[0] = [];
-    const snippet = message.e2ee ? '🔒 Şifreli mesaj' : message.content.trim().slice(0, 120) || 'Yeni mesaj';
+    const snippet = message.e2ee ? '🔒 Şifreli mesaj' : channel?.passwordHash ? '🔒 Şifreli kanalda yeni mesaj' : message.content.trim().slice(0, 120) || 'Yeni mesaj';
     const authorName = message.author.displayName;
     const linkBase =
       channel?.guildId

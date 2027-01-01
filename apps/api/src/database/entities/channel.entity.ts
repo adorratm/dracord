@@ -48,7 +48,7 @@ export class Channel extends CuidEntity {
   @Column({ type: 'varchar', nullable: true })
   topic!: string | null;
 
-  /** Ses kanalı kilidi — şifre gerekir */
+  /** Kilit — şifreyle açılır (ses, metin, forum, oyun, watch party) */
   @Column({ type: 'boolean', default: false })
   locked!: boolean;
 

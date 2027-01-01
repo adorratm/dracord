@@ -1,10 +1,11 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChannelSummary, PublicUser, RoleDto } from '@dracord/types';
 import { AdminShell } from '@/components/AdminShell';
 import { AdminSearchBar } from '@/components/AdminSearchBar';
+import { GuildAccessSection } from '@/components/GuildAccessSection';
 import {
   createChannel,
   createGuildRole,
@@ -56,6 +57,7 @@ function isAudio(ct: string) {
 
 export default function GuildDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const guildId = String(params.guildId ?? '');
   const [guild, setGuild] = useState<PlatformAdminGuildDetail | null>(null);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
@@ -189,6 +191,9 @@ export default function GuildDetailPage() {
             </a>
             <h2 className="mt-2 text-xl font-semibold text-dracula-fg">
               {guild?.name ?? 'Sunucu'}
+              {guild?.closedAt ? (
+                <span className="ml-2 rounded bg-dracula-red/20 px-2 py-0.5 text-xs text-dracula-red">kapalı</span>
+              ) : null}
             </h2>
             {guild ? (
               <p className="mt-1 text-sm text-dracula-comment">
@@ -206,7 +211,7 @@ export default function GuildDetailPage() {
             >
               Yenile
             </button>
-            {guild ? (
+            {guild && !guild.closedAt ? (
               <a
                 href={`${WEB_URL}/channels/${guild.id}`}
                 className="rounded border border-dracula-purple px-3 py-1.5 text-sm text-dracula-purple hover:bg-dracula-purple/10"
@@ -248,6 +253,12 @@ export default function GuildDetailPage() {
 
             {tab === 'overview' ? (
               <div className="grid gap-6 lg:grid-cols-2">
+                <GuildAccessSection
+                  guild={guild}
+                  busy={busy}
+                  run={run}
+                  onDeleted={() => router.push('/guilds')}
+                />
                 <section className="space-y-3 rounded-lg border border-dracula-current p-4">
                   <h3 className="text-sm font-semibold uppercase tracking-wide text-dracula-comment">
                     Sunucu düzenle
@@ -450,7 +461,25 @@ export default function GuildDetailPage() {
                         >
                           Yeniden adlandır
                         </button>
-                        {c.type === 'VOICE' ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="text-xs text-dracula-orange hover:underline"
+                          onClick={() => {
+                            const pwd = window.prompt(
+                              c.hasPassword
+                                ? 'Yeni şifre (boş bırakırsan şifre kaldırılır)'
+                                : 'Kanal şifresi',
+                            );
+                            if (pwd === null || (!pwd.trim() && !c.hasPassword)) return;
+                            void run(async () => {
+                              await updateChannel(c.id, { password: pwd.trim() || null });
+                            });
+                          }}
+                        >
+                          {c.hasPassword ? 'Şifreyi değiştir' : 'Şifre koy'}
+                        </button>
+                        {c.type === 'VOICE' && !c.hasPassword ? (
                           <button
                             type="button"
                             disabled={busy}

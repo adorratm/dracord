@@ -488,6 +488,12 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     let payload: VoiceStatePayload | null = null;
 
     if (body.channelId) {
+      try {
+        const ch = await this.channels.assertVoiceAccess(body.channelId, user.sub);
+        if (ch.guildId && ch.guildId !== body.guildId) throw new Error('Kanal bu sunucuya ait değil');
+      } catch (err) {
+        throw new WsException((err as Error).message || 'Forbidden');
+      }
       const result = await this.voicePresence.join(
         body.guildId,
         body.channelId,

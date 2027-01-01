@@ -7,7 +7,10 @@ import {
 import * as bcrypt from 'bcrypt';
 import { EntityManager, In } from 'typeorm';
 import {
+  CHANNEL_PASSWORD_REQUIRED,
   GAME_CHANNEL_KINDS,
+  SocketEvents,
+  type ChannelAccessPayload,
   type ChannelSummary,
   type VoiceMemberSummary,
 } from '@dracord/types';
@@ -19,6 +22,9 @@ import {
 import { GuildPermissions } from '@/common/permissions';
 import { ActivitySession } from '@/database/entities/activity-session.entity';
 import { Channel } from '@/database/entities/channel.entity';
+import { ChannelUnlock } from '@/database/entities/channel-unlock.entity';
+import { SocketBroadcastService } from '@/gateway/socket-broadcast.service';
+import { PasswordAttemptLimiter } from './password-attempts';
 import { GameApp } from '@/database/entities/game-app.entity';
 import { DMChannelMember } from '@/database/entities/dm-channel-member.entity';
 import { Guild } from '@/database/entities/guild.entity';
@@ -57,13 +63,19 @@ export const CHANNEL_OVERWRITE_PERMS = [
   'SPEAK',
 ] as const;
 
+/** bcrypt 72 bayttan sonrasını yok sayar */
+const MAX_PASSWORD_LENGTH = 64;
+
 @Injectable()
 export class ChannelsService {
+  private readonly attempts = new PasswordAttemptLimiter();
+
   constructor(
     private readonly em: EntityManager,
     private readonly guilds: GuildsService,
     private readonly voicePresence: VoicePresenceService,
     private readonly indexer: SearchIndexerService,
+    private readonly broadcast: SocketBroadcastService,
   ) {}
 
   async listGuildChannels(guildId: string, userId: string): Promise<ChannelSummary[]> {
@@ -85,12 +97,16 @@ export class ChannelsService {
         .map((c) => c.id),
     );
     const canManage = permCtx.canManageChannels;
+    const unlockedIds = canManage
+      ? new Set<string>()
+      : await this.unlockedChannelIds(userId, channels.filter((c) => c.passwordHash).map((c) => c.id));
     const summaries = channels.map((c) => {
       const canView =
         canManage || this.memberCanInChannelWithContext(c, userId, 'VIEW_CHANNEL', permCtx);
       if (!canView) return null;
       const isActivity =
         c.type === ChannelType.GAME || c.type === ChannelType.WATCH_PARTY;
+      const unlocked = canManage || !c.passwordHash || unlockedIds.has(c.id);
       const voiceInRoom = voiceMap[c.id];
       return this.toSummary(c, {
         voiceMembers:
@@ -102,16 +118,22 @@ export class ChannelsService {
                 : activityMembers[c.id]
               : undefined,
         unreadCount:
-          c.type === ChannelType.TEXT || c.type === ChannelType.FORUM
+          unlocked && (c.type === ChannelType.TEXT || c.type === ChannelType.FORUM)
             ? unreadMap.get(c.id)
             : undefined,
         includeDenied: canManage,
+        unlocked,
       });
     });
     return summaries.filter((s): s is ChannelSummary => Boolean(s));
   }
 
-  async getChannel(channelId: string, userId: string): Promise<ChannelSummary> {
+  async getChannel(
+    channelId: string,
+    userId: string,
+    /** Yalnız kanal kartı için: şifre girilmemişse hata yerine `unlocked: false` döner */
+    opts?: { allowLocked?: boolean },
+  ): Promise<ChannelSummary> {
     const channel = await this.em.findOne(Channel, { where: { id: channelId } });
     if (!channel) throw new NotFoundException('Channel not found');
     let canManage = false;
@@ -128,6 +150,8 @@ export class ChannelsService {
       });
       if (!member) throw new ForbiddenException('Not a participant in this DM');
     }
+    const unlocked = canManage || (await this.isUnlocked(channel, userId));
+    if (!unlocked && !opts?.allowLocked) throw this.passwordRequired();
     let voiceMembers: VoiceMemberSummary[] | undefined;
     if (
       channel.guildId &&
@@ -137,7 +161,7 @@ export class ChannelsService {
     ) {
       voiceMembers = await this.voicePresence.listChannel(channel.guildId, channel.id);
     }
-    return this.toSummary(channel, { voiceMembers, includeDenied: canManage });
+    return this.toSummary(channel, { voiceMembers, includeDenied: canManage, unlocked });
   }
 
   /**
@@ -165,9 +189,11 @@ export class ChannelsService {
       topic?: string | null;
       gameKind?: string | null;
       gameAppId?: string | null;
+      password?: string | null;
     },
   ): Promise<ChannelSummary> {
     await this.guilds.requirePermission(guildId, userId, 'MANAGE_CHANNELS');
+    const passwordHash = await this.hashPassword(data.password);
     const preserveCase =
       data.type === 'VOICE' || data.type === 'GAME' || data.type === 'WATCH_PARTY';
     const name = preserveCase
@@ -219,8 +245,8 @@ export class ChannelsService {
         categoryId: data.categoryId ?? null,
         topic: data.topic ?? null,
         position: maxPos + 1,
-        locked: false,
-        passwordHash: null,
+        locked: Boolean(passwordHash),
+        passwordHash,
         deniedUserIds: null,
       }),
     );
@@ -236,6 +262,7 @@ export class ChannelsService {
     const channel = await this.em.findOne(Channel, { where: { id: channelId } });
     if (!channel?.guildId) throw new NotFoundException('Channel not found');
     await this.guilds.requirePermission(channel.guildId, userId, 'MANAGE_CHANNELS');
+    const previousHash = channel.passwordHash;
     if (data.name != null) {
       const preserveCase =
         channel.type === ChannelType.VOICE ||
@@ -256,13 +283,10 @@ export class ChannelsService {
     if (data.categoryId !== undefined) channel.categoryId = data.categoryId;
     if (data.locked !== undefined) channel.locked = Boolean(data.locked);
     if (data.password !== undefined) {
-      const plain = data.password?.trim() ?? '';
-      if (!plain) {
-        channel.passwordHash = null;
-      } else {
-        channel.passwordHash = await bcrypt.hash(plain, 10);
-        channel.locked = true;
-      }
+      channel.passwordHash = await this.hashPassword(data.password);
+      // Şifre kaldırılınca kilit açık kalırsa odaya kimse giremez
+      if (channel.passwordHash) channel.locked = true;
+      else if (data.locked === undefined) channel.locked = false;
     }
     if (data.deniedUserIds !== undefined) {
       channel.deniedUserIds = [...new Set(data.deniedUserIds.filter(Boolean))];
@@ -277,7 +301,12 @@ export class ChannelsService {
       // kilit kapatılırsa şifreyi de temizle (açıkça password verilmediyse)
       if (data.locked === false) channel.passwordHash = null;
     }
+    // Şifresiz kilit yalnız ses / aktivite odalarında anlamlı
+    if (channel.type === ChannelType.TEXT || channel.type === ChannelType.FORUM) {
+      channel.locked = Boolean(channel.passwordHash);
+    }
     await this.em.save(Channel, channel);
+    if (channel.passwordHash !== previousHash) await this.onPasswordChanged(channel);
     return this.toSummary(channel, { includeDenied: true });
   }
 
@@ -365,15 +394,14 @@ export class ChannelsService {
         permCtx.isAdministrator ||
         permCtx.isPlatformAdmin ||
         permCtx.canManageChannels;
-      if (channel.locked && !canBypass) {
-        if (!channel.passwordHash) {
+      if (!canBypass) {
+        if (channel.passwordHash) {
+          if (!(await this.isUnlocked(channel, userId))) {
+            if (!password) throw this.passwordRequired();
+            await this.tryPassword(channel, userId, password);
+          }
+        } else if (channel.locked) {
           throw new ForbiddenException('Bu oda kilitli');
-        }
-        const ok = password
-          ? await bcrypt.compare(password, channel.passwordHash)
-          : false;
-        if (!ok) {
-          throw new ForbiddenException('Oda şifresi gerekli veya hatalı');
         }
       }
       return channel;
@@ -395,6 +423,7 @@ export class ChannelsService {
       if (!canManage) {
         const canView = await this.memberCanInChannel(channel, userId, 'VIEW_CHANNEL');
         if (!canView) throw new ForbiddenException('Bu kanalı görme yetkin yok');
+        if (!(await this.isUnlocked(channel, userId))) throw this.passwordRequired();
       }
     } else if (channel.dmChannelId) {
       const member = await this.em.findOne(DMChannelMember, {
@@ -403,6 +432,90 @@ export class ChannelsService {
       if (!member) throw new ForbiddenException('Not a participant in this DM');
     }
     return channel;
+  }
+
+  /** Hata fırlatmadan: liste sonuçlarını (kayıtlı mesajlar, arama) süzmek için */
+  async canAccess(channelId: string, userId: string): Promise<boolean> {
+    return this.assertChannelAccess(channelId, userId).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** Şifreyi bir kez doğru giren üyeye bir daha sorulmaz */
+  async unlockChannel(channelId: string, userId: string, password: string): Promise<ChannelSummary> {
+    const before = await this.getChannel(channelId, userId, { allowLocked: true });
+    if (before.unlocked) return before;
+    const channel = await this.em.findOneOrFail(Channel, { where: { id: channelId } });
+    await this.tryPassword(channel, userId, password);
+    return this.getChannel(channelId, userId);
+  }
+
+  private passwordRequired(): ForbiddenException {
+    return new ForbiddenException({
+      statusCode: 403,
+      code: CHANNEL_PASSWORD_REQUIRED,
+      message: 'Bu kanal şifreli. Girmek için şifre gerekli.',
+    });
+  }
+
+  private async hashPassword(raw: string | null | undefined): Promise<string | null> {
+    const plain = typeof raw === 'string' ? raw.trim() : '';
+    if (!plain) return null;
+    if (plain.length > MAX_PASSWORD_LENGTH) {
+      throw new BadRequestException(`Şifre en fazla ${MAX_PASSWORD_LENGTH} karakter olabilir`);
+    }
+    return bcrypt.hash(plain, 10);
+  }
+
+  private async isUnlocked(channel: Channel, userId: string): Promise<boolean> {
+    if (!channel.guildId || !channel.passwordHash) return true;
+    return this.em.exists(ChannelUnlock, { where: { channelId: channel.id, userId } });
+  }
+
+  private async unlockedChannelIds(userId: string, channelIds: string[]): Promise<Set<string>> {
+    if (!channelIds.length) return new Set();
+    const rows = await this.em.find(ChannelUnlock, {
+      where: { userId, channelId: In(channelIds) },
+      select: { channelId: true, userId: true },
+    });
+    return new Set(rows.map((r) => r.channelId));
+  }
+
+  private async tryPassword(channel: Channel, userId: string, password: unknown): Promise<void> {
+    const key = `${channel.id}:${userId}`;
+    const waitSec = this.attempts.retryAfter(key);
+    if (waitSec) {
+      throw new ForbiddenException(`Çok fazla yanlış deneme. ${Math.ceil(waitSec / 60)} dakika sonra tekrar dene.`);
+    }
+    const plain = typeof password === 'string' ? password.trim() : '';
+    const ok = plain && plain.length <= MAX_PASSWORD_LENGTH && (await bcrypt.compare(plain, channel.passwordHash!));
+    if (!ok) {
+      this.attempts.fail(key);
+      throw new ForbiddenException('Kanal şifresi hatalı');
+    }
+    this.attempts.clear(key);
+    await this.em
+      .createQueryBuilder()
+      .insert()
+      .into(ChannelUnlock)
+      .values({ channelId: channel.id, userId })
+      .orIgnore()
+      .execute();
+  }
+
+  /** Yeni şifrede herkes yeniden sorulur; açık sohbet pencereleri de canlı mesaj almayı bırakır */
+  private async onPasswordChanged(channel: Channel): Promise<void> {
+    await this.em.delete(ChannelUnlock, { channelId: channel.id });
+    if (channel.passwordHash) {
+      await this.broadcast.evictFromChannel(channel.id, (uid) => this.canAccess(channel.id, uid));
+    }
+    const payload: ChannelAccessPayload = {
+      guildId: channel.guildId!,
+      channelId: channel.id,
+      hasPassword: Boolean(channel.passwordHash),
+    };
+    this.broadcast.emitToGuild(channel.guildId!, SocketEvents.CHANNEL_ACCESS, payload);
   }
 
   async denyUserFromVoice(
@@ -487,6 +600,8 @@ export class ChannelsService {
       unread?: boolean;
       unreadCount?: number;
       includeDenied?: boolean;
+      /** Varsayılan true: yalnız yetkili işlemler (oluştur, düzenle) belirtmeden çağırır */
+      unlocked?: boolean;
     },
   ): ChannelSummary {
     const isVoice = channel.type === ChannelType.VOICE;
@@ -512,8 +627,9 @@ export class ChannelsService {
       unread,
       unreadCount,
       dmChannelId: channel.dmChannelId ?? null,
-      locked: isVoice ? Boolean(channel.locked) : undefined,
-      hasPassword: isVoice ? Boolean(channel.passwordHash) : undefined,
+      locked: Boolean(channel.locked || channel.passwordHash),
+      hasPassword: Boolean(channel.passwordHash),
+      unlocked: opts?.unlocked ?? true,
       deniedUserIds:
         isVoice && opts?.includeDenied ? (channel.deniedUserIds ?? []) : undefined,
       permissionOverwrites: channel.permissionOverwrites ?? undefined,

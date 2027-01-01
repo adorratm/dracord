@@ -9,7 +9,7 @@ import type {
   VoiceSyncPayload,
 } from '@dracord/types';
 import { DRACORD_BOT_USER_ID } from '@dracord/types';
-import { SocketEvents } from '@dracord/sdk';
+import { SocketEvents, needsChannelPassword } from '@dracord/sdk';
 import {
   Avatar,
   ChannelSidebar,
@@ -76,7 +76,7 @@ import {
   type ForumSort,
 } from '@/lib/forum';
 import { useChatChannel } from '@/hooks/useChatChannel';
-import { useGuildNav } from '@/hooks/useGuildNav';
+import { invalidateGuildNavCache, useGuildNav } from '@/hooks/useGuildNav';
 import { useVoiceSession } from '@/components/VoiceSessionProvider';
 import { useUserPreferences } from '@/lib/user-preferences';
 import {
@@ -89,7 +89,7 @@ import { PinnedMessageBar } from '@/components/PinnedMessageBar';
 import dynamic from 'next/dynamic';
 import { GuildEventsModal } from '@/components/GuildEventsModal';
 import { useImageModeration } from '@/lib/use-image-moderation';
-import { AnnouncementFollowButton, ChannelExtrasSettings, MediaGalleryModal, GuildOnboardingModal, buildSidebarCategories, useFriendIds, useGuildRolesVersion, useRemoteControl, type RcRoomLike } from '@dracord/ui';
+import { ChannelPasswordForm, PlatformAdminDialog, type PlatformAdminAction, AnnouncementFollowButton, ChannelExtrasSettings, MediaGalleryModal, GuildOnboardingModal, buildSidebarCategories, useFriendIds, useGuildRolesVersion, useRemoteControl, type RcRoomLike } from '@dracord/ui';
 
 // Oyun/etkinlik görünümü (three.js vb.) ayrı parçada — kanal sayfası daha hızlı açılır
 const ActivityChannelView = dynamic(
@@ -140,6 +140,8 @@ export function GuildChannelView({
   const channel = channels.find((c) => c.id === channelId);
   const isVoiceView = channel?.type === 'VOICE';
   const isForumView = channel?.type === 'FORUM';
+  /** Şifre girilmeden içerik istenmez; yerine şifre ekranı gösterilir */
+  const channelLockedForMe = needsChannelPassword(channel);
   const isActivityView =
     channel?.type === 'GAME' || channel?.type === 'WATCH_PARTY';
   const [forumSort, setForumSort] = useState<ForumSort>('newest');
@@ -173,7 +175,7 @@ export function GuildChannelView({
     typingUsers,
     notifyTyping,
   } = useChatChannel(
-    isVoiceView || isActivityView ? undefined : channelId,
+    isVoiceView || isActivityView || channelLockedForMe ? undefined : channelId,
     aroundMessageId,
   );
   const voice = useVoiceSession();
@@ -208,7 +210,7 @@ export function GuildChannelView({
     return () => setRemoteControlSharerDetail(false);
   }, [rcControlled, setRemoteControlSharerDetail]);
   const { voiceStatuses, setVoiceStatus } = useVoiceChannelStatuses(client, guildId);
-  const scheduler = useScheduledMessages(client, isVoiceView || isActivityView ? null : channelId);
+  const scheduler = useScheduledMessages(client, isVoiceView || isActivityView || channelLockedForMe ? null : channelId);
   const annotSharer = voice.activeScreenShare
     ? voice.activeScreenShare.isLocal
       ? user?.id ?? null
@@ -414,10 +416,11 @@ export function GuildChannelView({
   const [guildMembers, setGuildMembers] = useState<PublicUser[]>([]);
   const [guildRoles, setGuildRoles] = useState<RoleDto[]>([]);
   const [profileUser, setProfileUser] = useState<PublicUser | null>(null);
+  const [guildGone, setGuildGone] = useState<string | null>(null);
+  const [adminAction, setAdminAction] = useState<PlatformAdminAction | null>(null);
   const [voicePasswordPrompt, setVoicePasswordPrompt] = useState<{
     channel: ChannelSummary;
   } | null>(null);
-  const [voicePasswordDraft, setVoicePasswordDraft] = useState('');
   const [channelLocked, setChannelLocked] = useState(false);
   const [channelPasswordDraft, setChannelPasswordDraft] = useState('');
   const [channelDeniedIds, setChannelDeniedIds] = useState<string[]>([]);
@@ -751,13 +754,36 @@ export function GuildChannelView({
   useEffect(() => {
     setReplyTo(null);
     setPinsOpen(false);
-    if (!channelId || isVoiceView) return;
+    if (!channelId || isVoiceView || channelLockedForMe) return;
     void client.markChannelRead(channelId).catch(() => undefined);
     patchChannelUnread(channelId, 0, true);
-  }, [channelId, client, isVoiceView, patchChannelUnread]);
+  }, [channelId, client, isVoiceView, channelLockedForMe, patchChannelUnread]);
+
+  // Kanal şifresi değişti ya da sunucu yönetimce kapatıldı
+  useEffect(() => {
+    if (!user) return;
+    const offChannel = client.onChannelAccess((p) => {
+      if (p.guildId === guildId) void reload();
+    });
+    const offGuild = client.onGuildAccess((p) => {
+      invalidateGuildNavCache();
+      if (p.guildId === guildId && p.state !== 'open') {
+        if (voice.voiceGuildId === guildId) voice.leave();
+        setGuildGone(
+          p.state === 'deleted'
+            ? `${p.guildName} Dracord yönetimi tarafından silindi.`
+            : `${p.guildName} Dracord yönetimi tarafından kapatıldı.${p.reason ? ` Neden: ${p.reason}` : ''}`,
+        );
+      } else void reload();
+    });
+    return () => {
+      offChannel();
+      offGuild();
+    };
+  }, [client, guildId, reload, user, voice]);
 
   const refreshPins = useCallback(async () => {
-    if (!channelId || isVoiceView) {
+    if (!channelId || isVoiceView || channelLockedForMe) {
       setLatestPin(null);
       setPinCount(0);
       setPins([]);
@@ -779,7 +805,7 @@ export function GuildChannelView({
       setPinCount(0);
       setPins([]);
     }
-  }, [channelId, client, isVoiceView]);
+  }, [channelId, client, isVoiceView, channelLockedForMe]);
 
   useEffect(() => {
     void refreshPins();
@@ -1123,7 +1149,7 @@ export function GuildChannelView({
     if (!user) return;
     const sock = client.connectSocket();
     const textIds = channels
-      .filter((c) => c.type === 'TEXT' || c.type === 'FORUM')
+      .filter((c) => (c.type === 'TEXT' || c.type === 'FORUM') && !needsChannelPassword(c))
       .map((c) => c.id);
     for (const id of textIds) client.joinChannel(id);
 
@@ -1464,10 +1490,10 @@ export function GuildChannelView({
   );
 
   const joinVoiceChannel = useCallback(
-    async (ch: ChannelSummary, password?: string) => {
+    async (ch: ChannelSummary) => {
       try {
         // iOS: mikrofon izni router.push öncesinde (jest içinde) alınmalı
-        await voice.join(ch.id, guildId, password ? { password } : undefined);
+        await voice.join(ch.id, guildId);
       } catch {
         return;
       }
@@ -1480,8 +1506,7 @@ export function GuildChannelView({
   const selectChannel = useCallback(
     (ch: ChannelSummary) => {
       if (ch.type === 'VOICE') {
-        if (ch.locked && ch.hasPassword && !canManageChannels) {
-          setVoicePasswordDraft('');
+        if (needsChannelPassword(ch)) {
           setVoicePasswordPrompt({ channel: ch });
           return;
         }
@@ -1490,8 +1515,7 @@ export function GuildChannelView({
       }
       // Oyun / watch party: mevcut sesten çıkıp aktivite odasının sesine geç
       if (ch.type === 'GAME' || ch.type === 'WATCH_PARTY') {
-        if (ch.locked && ch.hasPassword && !canManageChannels) {
-          setVoicePasswordDraft('');
+        if (needsChannelPassword(ch)) {
           setVoicePasswordPrompt({ channel: ch });
           return;
         }
@@ -1501,7 +1525,7 @@ export function GuildChannelView({
       setChannelsOpen(false);
       router.push(`/channels/${guildId}/${ch.id}`);
     },
-    [joinVoiceChannel, guildId, router, canManageChannels],
+    [joinVoiceChannel, guildId, router],
   );
 
   /** @threads / /threads [kanal-adı] [opsiyonel içerik] — thread hub kanalına git / oluştur */
@@ -1672,8 +1696,7 @@ export function GuildChannelView({
           ) {
             return;
           }
-          if (ch.locked && ch.hasPassword && !canManageChannels && !isPlatformAdmin) {
-            setVoicePasswordDraft('');
+          if (needsChannelPassword(ch)) {
             setVoicePasswordPrompt({ channel: ch });
             return;
           }
@@ -1876,6 +1899,24 @@ export function GuildChannelView({
     inLocalVoiceSession?: boolean;
   };
 
+  const platformUserActions = useCallback(
+    (u: { id: string; name: string }): MemberListAction[] => [
+      {
+        id: 'platform-ban',
+        label: 'Dracord’dan yasakla…',
+        danger: true,
+        onSelect: () => setAdminAction({ kind: 'ban-user', ...u }),
+      },
+      {
+        id: 'platform-delete',
+        label: 'Hesabı kalıcı sil…',
+        danger: true,
+        onSelect: () => setAdminAction({ kind: 'delete-user', ...u }),
+      },
+    ],
+    [],
+  );
+
   const buildVoiceMemberActions = useCallback(
     (target: VoiceMemberActionTarget): MemberListAction[] => {
       const gm = guildMembers.find((g) => g.id === target.id);
@@ -1999,6 +2040,9 @@ export function GuildChannelView({
           danger: true,
           onSelect: () => void timeoutMember(target.id, 10),
         });
+      }
+      if (!isSelf && !isBot && isPlatformAdmin) {
+        actions.push(...platformUserActions({ id: target.id, name: target.displayName }));
       }
       return actions;
     },
@@ -2402,6 +2446,9 @@ export function GuildChannelView({
               onSelect: () => void timeoutMember(m.id, 10),
             });
           }
+          if (!isSelf && !isBot && isPlatformAdmin) {
+            actions.push(...platformUserActions({ id: m.id, name: m.displayName }));
+          }
           if (canManageRoles && !isBot) {
             for (const role of guildRoles.filter((r) => r.name !== '@everyone')) {
               const has = (m.roles ?? []).some((r) => r.id === role.id);
@@ -2549,12 +2596,10 @@ export function GuildChannelView({
           categoryId: channelModal.categoryId,
           gameKind: channelType === 'GAME' ? gameKind || 'billiards' : null,
           gameAppId: channelType === 'GAME' && gameKind === 'app' ? gameAppId : null,
+          password: channelPasswordDraft.trim() || null,
         });
-        if (channelType === 'VOICE' && (channelLocked || channelPasswordDraft.trim())) {
-          await client.updateChannel(created.id, {
-            locked: channelLocked || Boolean(channelPasswordDraft.trim()),
-            password: channelPasswordDraft.trim() || null,
-          });
+        if (channelType === 'VOICE' && channelLocked && !channelPasswordDraft.trim()) {
+          await client.updateChannel(created.id, { locked: true });
         }
         await reload();
         setChannelModal(null);
@@ -2572,13 +2617,11 @@ export function GuildChannelView({
             deny: string[];
           }> | null;
         } = { name: trimmed };
+        const nextPassword = channelPasswordDraft.trim();
+        if (nextPassword) patch.password = nextPassword;
+        else if (!channelLocked) patch.password = null;
         if (channelModal.channel.type === 'VOICE') {
-          patch.locked = channelLocked;
-          if (channelPasswordDraft.trim()) {
-            patch.password = channelPasswordDraft.trim();
-          } else if (!channelLocked) {
-            patch.password = null;
-          }
+          patch.locked = channelLocked || Boolean(nextPassword);
           patch.deniedUserIds = channelDeniedIds;
         }
         patch.permissionOverwrites =
@@ -3081,7 +3124,25 @@ export function GuildChannelView({
         <span className="material-symbols-outlined text-[22px]">tag</span>
       </button>
 
-      {isActivityView && channel ? (
+      {channel && channelLockedForMe ? (
+        <div className="flex min-w-0 flex-1 flex-col bg-surface-container">
+          <div className="flex h-12 items-center px-space-md md:hidden">
+            <button type="button" aria-label="Kanallar" onClick={() => setChannelsOpen(true)}>
+              <span className="material-symbols-outlined">menu</span>
+            </button>
+          </div>
+          <ChannelPasswordForm
+            key={channel.id}
+            className="flex-1"
+            channel={channel}
+            onUnlock={async (pwd) => {
+              const opened = await client.unlockChannel(channel.id, pwd);
+              await reload();
+              if (opened.type !== 'TEXT' && opened.type !== 'FORUM') await joinVoiceChannel(opened);
+            }}
+          />
+        </div>
+      ) : isActivityView && channel ? (
         <ActivityChannelView
           guildId={guildId}
           channel={channel}
@@ -4212,11 +4273,25 @@ export function GuildChannelView({
               className="h-10 px-space-sm rounded-lg text-left hover:bg-error/10 text-error font-body-sm flex items-center gap-space-sm"
               onClick={() => {
                 setServerMenuOpen(false);
-                setConfirm({ kind: 'guild' });
+                if (isPlatformAdmin) setAdminAction({ kind: 'delete-guild', id: guildId, name: serverName });
+                else setConfirm({ kind: 'guild' });
               }}
             >
               <span className="material-symbols-outlined text-[18px]">delete</span>
               Sunucuyu sil
+            </button>
+          )}
+          {isPlatformAdmin && (
+            <button
+              type="button"
+              className="h-10 px-space-sm rounded-lg text-left hover:bg-error/10 text-error font-body-sm flex items-center gap-space-sm"
+              onClick={() => {
+                setServerMenuOpen(false);
+                setAdminAction({ kind: 'close-guild', id: guildId, name: serverName });
+              }}
+            >
+              <span className="material-symbols-outlined text-[18px]">lock</span>
+              Sunucuyu kapat (yönetim)
             </button>
           )}
         </div>
@@ -4537,29 +4612,38 @@ export function GuildChannelView({
             )}
           </div>
         )}
-        {(channelType === 'VOICE' || channelModal?.channel?.type === 'VOICE') && (
+        {channelModal && (
           <div className="mt-space-md space-y-space-sm">
-            <label className="flex items-center gap-space-sm font-body-sm text-on-surface">
-              <input
-                type="checkbox"
-                checked={channelLocked}
-                onChange={(e) => setChannelLocked(e.target.checked)}
-              />
-              Odayı kilitle (şifre ile giriş)
-            </label>
+            {(channelType === 'VOICE' || channelModal.channel?.hasPassword) && (
+              <label className="flex items-center gap-space-sm font-body-sm text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={channelLocked}
+                  onChange={(e) => setChannelLocked(e.target.checked)}
+                />
+                {channelModal.channel?.hasPassword
+                  ? 'Şifre açık (işareti kaldırırsan şifre silinir)'
+                  : 'Odayı kilitle (şifre yoksa yalnız yetkililer girer)'}
+              </label>
+            )}
             <label className="flex flex-col gap-space-xs">
               <span className="font-label-sm text-on-surface-variant">
-                Oda şifresi {channelModal?.mode === 'edit' ? '(boş bırak = değiştirme)' : ''}
+                Kanal şifresi{' '}
+                {channelModal.channel?.hasPassword
+                  ? '(boş bırak: aynı kalır; yenisi herkese bir kez sorulur)'
+                  : '(isteğe bağlı)'}
               </span>
               <input
                 type="password"
                 value={channelPasswordDraft}
                 onChange={(e) => setChannelPasswordDraft(e.target.value)}
-                placeholder={channelLocked ? 'Şifre' : 'İsteğe bağlı'}
+                placeholder="Şifre"
+                maxLength={64}
+                autoComplete="new-password"
                 className="h-10 px-space-sm rounded-lg bg-surface-container-highest outline-none"
               />
             </label>
-            {channelModal?.mode === 'edit' && channelDeniedIds.length > 0 && (
+            {channelModal.channel?.type === 'VOICE' && channelDeniedIds.length > 0 && (
               <div className="space-y-space-xs">
                 <p className="font-label-sm text-on-surface-variant">Engellenen kullanıcılar</p>
                 {channelDeniedIds.map((id) => {
@@ -4647,45 +4731,52 @@ export function GuildChannelView({
 
       <Modal
         open={Boolean(voicePasswordPrompt)}
-        title="Kilitli ses odası"
+        title="Şifreli kanal"
         onClose={() => setVoicePasswordPrompt(null)}
-        footer={
-          <button
-            type="button"
-            disabled={!voicePasswordDraft.trim()}
-            className="px-space-md py-space-sm rounded-lg bg-primary-container text-on-primary-container disabled:opacity-50"
-            onClick={() => {
-              if (!voicePasswordPrompt) return;
-              const ch = voicePasswordPrompt.channel;
-              const pwd = voicePasswordDraft.trim();
-              setVoicePasswordPrompt(null);
-              joinVoiceChannel(ch, pwd);
-            }}
-          >
-            Katıl
-          </button>
-        }
       >
-        <p className="font-body-sm text-on-surface-variant mb-space-sm">
-          <strong>{voicePasswordPrompt?.channel.name}</strong> kilitli. Şifreyi gir.
-        </p>
-        <input
-          aria-label="Ses kanalı şifresi"
-          type="password"
-          value={voicePasswordDraft}
-          onChange={(e) => setVoicePasswordDraft(e.target.value)}
-          className="w-full h-10 px-space-sm rounded-lg bg-surface-container-highest outline-none"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && voicePasswordPrompt && voicePasswordDraft.trim()) {
-              const ch = voicePasswordPrompt.channel;
-              const pwd = voicePasswordDraft.trim();
+        {voicePasswordPrompt && (
+          <ChannelPasswordForm
+            channel={voicePasswordPrompt.channel}
+            onUnlock={async (pwd) => {
+              const ch = await client.unlockChannel(voicePasswordPrompt.channel.id, pwd);
               setVoicePasswordPrompt(null);
-              joinVoiceChannel(ch, pwd);
-            }
-          }}
-          autoFocus
-        />
+              void reload();
+              await joinVoiceChannel(ch);
+            }}
+          />
+        )}
       </Modal>
+
+      <Modal
+        open={Boolean(guildGone) && !adminAction}
+        title="Sunucu artık açık değil"
+        onClose={() => router.push('/channels/@me')}
+      >
+        <p className="font-body-sm text-on-surface-variant">{guildGone}</p>
+        <button
+          type="button"
+          className="mt-4 h-10 w-full rounded-lg bg-primary-container font-bold text-on-primary-container"
+          onClick={() => router.push('/channels/@me')}
+        >
+          Tamam
+        </button>
+      </Modal>
+
+      <PlatformAdminDialog
+        client={client}
+        action={adminAction}
+        onClose={() => setAdminAction(null)}
+        onDone={(a) => {
+          setAdminAction(null);
+          if (a.kind === 'close-guild' || a.kind === 'delete-guild') {
+            invalidateGuildNavCache();
+            router.push('/channels/@me');
+          } else {
+            setGuildMembers((prev) => prev.filter((m) => m.id !== a.id));
+            void reload();
+          }
+        }}
+      />
 
       <Modal
         open={Boolean(voiceInviteChannel)}

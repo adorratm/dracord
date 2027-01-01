@@ -566,7 +566,7 @@ export default function GuildSettingsScreen() {
                       paddingRight: 8,
                     }}
                   >
-                    <Icon name={channelIconName(c.type)} size={18} color={colors.textMuted} />
+                    <Icon name={c.locked ? 'lock' : channelIconName(c.type)} size={18} color={colors.textMuted} />
                     <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>
                       {c.name}
                       {slowModeLabel(c.slowModeSec) ? (
@@ -575,11 +575,9 @@ export default function GuildSettingsScreen() {
                       {c.isAnnouncement ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{'  · 📣'}</Text> : null}
                     </Text>
                   </View>
-                  {c.type === 'TEXT' ? (
-                    <Pressable onPress={() => setExtrasChannel(c)} style={{ marginRight: 14 }} accessibilityLabel={`#${c.name} ayarları`}>
-                      <Text style={{ color: colors.primary }}>Ayarlar</Text>
-                    </Pressable>
-                  ) : null}
+                  <Pressable onPress={() => setExtrasChannel(c)} style={{ marginRight: 14 }} accessibilityLabel={`#${c.name} ayarları`}>
+                    <Text style={{ color: colors.primary }}>Ayarlar</Text>
+                  </Pressable>
                   <Pressable
                     onPress={() => {
                       Alert.alert('Kanal sil', `#${c.name} silinsin mi?`, [

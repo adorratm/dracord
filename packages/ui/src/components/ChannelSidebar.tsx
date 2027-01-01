@@ -1198,7 +1198,7 @@ function ChannelRow({
                 channel.active ? 'text-primary-container' : 'text-outline',
               )}
             >
-              forum
+              {channel.locked ? 'lock' : 'forum'}
             </span>
           ) : isWatch ? (
             <span
@@ -1207,7 +1207,7 @@ function ChannelRow({
                 channel.active ? 'text-primary-container' : 'text-outline',
               )}
             >
-              live_tv
+              {channel.locked ? 'lock' : 'live_tv'}
             </span>
           ) : isGame ? (
             <span
@@ -1216,7 +1216,7 @@ function ChannelRow({
                 channel.active ? 'text-primary-container' : 'text-outline',
               )}
             >
-              sports_esports
+              {channel.locked ? 'lock' : 'sports_esports'}
             </span>
           ) : isText ? (
             <span
@@ -1225,7 +1225,7 @@ function ChannelRow({
                 channel.active ? 'text-primary-container' : 'text-outline',
               )}
             >
-              #
+              {channel.locked ? <span className="material-symbols-outlined text-[16px] align-middle">lock</span> : '#'}
             </span>
           ) : (
             <span className="material-symbols-outlined text-[18px] text-outline">

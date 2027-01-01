@@ -49,7 +49,16 @@ export class ChannelsController {
 
   @Get('channels/:channelId')
   getChannel(@Param('channelId') channelId: string, @CurrentUser() user: JwtPayloadUser) {
-    return this.channelsService.getChannel(channelId, user.sub);
+    return this.channelsService.getChannel(channelId, user.sub, { allowLocked: true });
+  }
+
+  @Post('channels/:channelId/unlock')
+  unlock(
+    @Param('channelId') channelId: string,
+    @CurrentUser() user: JwtPayloadUser,
+    @Body() body: { password?: string },
+  ) {
+    return this.channelsService.unlockChannel(channelId, user.sub, body?.password ?? '');
   }
 
   @Patch('channels/:channelId')
